@@ -82,3 +82,52 @@ def reset_password(request: schemas.ResetPasswordRequest, db: Session = Depends(
     # Kullanılan kodu sil
     del reset_codes_store[request.email]
     return {"message": "Şifreniz başarıyla güncellendi."}
+@app.post("/api/funds", response_model=schemas.FundResponse, status_code=201)
+def create_fund(fund: schemas.FundCreate, db: Session = Depends(get_db)):
+    owner = db.query(models.User).filter(models.User.id == fund.owner_id).first()
+    if not owner:
+        raise HTTPException(status_code=404, detail="Fon sahibi kullanıcı bulunamadı.")
+    existing = db.query(models.Fund).filter(models.Fund.grant_code == fund.grant_code).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Bu hibe kodu (grant_code) zaten mevcut.")
+    new_fund = models.Fund(**fund.model_dump())
+    db.add(new_fund)
+    db.commit()
+    db.refresh(new_fund)
+    return new_fund
+
+
+@app.get("/api/funds", response_model=list[schemas.FundResponse])
+def list_funds(db: Session = Depends(get_db)):
+    return db.query(models.Fund).all()
+
+
+@app.post("/api/expenses", response_model=schemas.ExpenseResponse, status_code=201)
+def create_expense(expense: schemas.ExpenseCreate, db: Session = Depends(get_db)):
+    fund = db.query(models.Fund).filter(models.Fund.id == expense.fund_id).first()
+    if not fund:
+        raise HTTPException(status_code=404, detail="İlgili fon bulunamadı.")
+    new_expense = models.Expense(**expense.model_dump())
+    db.add(new_expense)
+    db.commit()
+    db.refresh(new_expense)
+    return new_expense
+
+
+@app.get("/api/metrics/dashboard", response_model=schemas.DashboardMetrics)
+def get_dashboard_metrics(db: Session = Depends(get_db)):
+    funds = db.query(models.Fund).all()
+    expenses = db.query(models.Expense).filter(models.Expense.approved == True).all()
+
+    total_budget = sum(f.total_budget for f in funds)
+    total_spent = sum(e.amount for e in expenses)
+    remaining = total_budget - total_spent
+    rate = round((total_spent / total_budget) * 100, 2) if total_budget > 0 else 0.0
+
+    return {
+        "total_funds_count": len(funds),
+        "total_allocated_budget": total_budget,
+        "total_spent": total_spent,
+        "remaining_budget": remaining,
+        "utilization_rate_percent": rate
+    }

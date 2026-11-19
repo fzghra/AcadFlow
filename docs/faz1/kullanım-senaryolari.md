@@ -98,8 +98,7 @@ değerlendirme yorumu teslim geçmişine kaydedilir.
 - Yetkisiz inceleme kararı verme isteği reddedilir.
 
 ### Başarılı sonuç
-
-
+Görev onaylanır. Teslimin tüm sürümleri ve değerlendirme geçmişi korunur.
 
 
 

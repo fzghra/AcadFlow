@@ -1,0 +1,16 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: acadflow_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: acadflow_user
+      POSTGRES_PASSWORD: acadflow_password
+      POSTGRES_DB: acadflow_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:

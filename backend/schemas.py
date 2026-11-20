@@ -118,3 +118,22 @@ class DashboardMetrics(BaseModel):
 	remaining_budget: float
 	net_cash_balance: float
 	utilization_rate_percent: float
+class FundMetricsResponse(BaseModel):
+    fund_id: int
+    title: str
+    grant_code: str
+    currency: str
+    total_budget: float
+    total_collected_cash: float
+    total_spent: float
+    remaining_budget: float
+    net_cash_balance: float
+    utilization_rate_percent: float
+
+
+class CategoryBreakdownItem(BaseModel):
+    category: str
+    total_amount: float
+    expense_count: int
+    percentage_of_spent: float
+	

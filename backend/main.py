@@ -257,3 +257,70 @@ def get_dashboard_metrics(db: Session = Depends(get_db)):
 		"net_cash_balance": net_cash,
 		"utilization_rate_percent": rate,
 	}
+@app.get("/api/metrics/funds/{fund_id}", response_model=schemas.FundMetricsResponse)
+def get_fund_metrics(fund_id: int, db: Session = Depends(get_db)):
+    fund = db.query(models.Fund).filter(models.Fund.id == fund_id).first()
+    if not fund:
+        raise HTTPException(status_code=404, detail="Fon bulunamadı.")
+
+    expenses = (
+        db.query(models.Expense)
+        .filter(models.Expense.fund_id == fund.id, models.Expense.approved == True)
+        .all()
+    )
+    collections = (
+        db.query(models.Collection)
+        .filter(models.Collection.fund_id == fund.id, models.Collection.status == "received")
+        .all()
+    )
+
+    total_collected = sum(c.amount for c in collections)
+    total_spent = sum(e.amount for e in expenses)
+    remaining_budget = fund.total_budget - total_spent
+    net_cash = total_collected - total_spent
+    rate = round((total_spent / fund.total_budget) * 100, 2) if fund.total_budget > 0 else 0.0
+
+    return {
+        "fund_id": fund.id,
+        "title": fund.title,
+        "grant_code": fund.grant_code,
+        "currency": fund.currency,
+        "total_budget": fund.total_budget,
+        "total_collected_cash": total_collected,
+        "total_spent": total_spent,
+        "remaining_budget": remaining_budget,
+        "net_cash_balance": net_cash,
+        "utilization_rate_percent": rate,
+    }
+
+
+@app.get("/api/metrics/expenses-by-category", response_model=list[schemas.CategoryBreakdownItem])
+def get_expenses_by_category(fund_id: Optional[int] = None, db: Session = Depends(get_db)):
+    query = db.query(models.Expense).filter(models.Expense.approved == True)
+    if fund_id is not None:
+        query = query.filter(models.Expense.fund_id == fund_id)
+
+    expenses = query.all()
+    grand_total = sum(e.amount for e in expenses)
+
+    category_map: dict[str, dict] = {}
+    for exp in expenses:
+        cat = exp.category or "general"
+        if cat not in category_map:
+            category_map[cat] = {"total_amount": 0.0, "expense_count": 0}
+        category_map[cat]["total_amount"] += exp.amount
+        category_map[cat]["expense_count"] += 1
+
+    result = []
+    for cat, data in category_map.items():
+        pct = round((data["total_amount"] / grand_total) * 100, 2) if grand_total > 0 else 0.0
+        result.append(
+            {
+                "category": cat,
+                "total_amount": data["total_amount"],
+                "expense_count": data["expense_count"],
+                "percentage_of_spent": pct,
+            }
+        )
+
+    return sorted(result, key=lambda x: x["total_amount"], reverse=True)

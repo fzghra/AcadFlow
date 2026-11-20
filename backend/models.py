@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
+
 from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String
 from sqlalchemy.orm import relationship
+
 from database import Base
 
 
@@ -63,3 +65,17 @@ class Expense(Base):
 	created_at = Column(DateTime, default=utc_now)
 
 	fund = relationship("Fund", backref="expenses")
+
+
+class Collection(Base):
+	__tablename__ = "collections"
+
+	id = Column(Integer, primary_key=True, index=True)
+	fund_id = Column(Integer, ForeignKey("funds.id"), nullable=False)
+	title = Column(String, nullable=False)
+	amount = Column(Float, nullable=False)
+	status = Column(String, default="received")  # received (tahsil edildi) | pending (bekleniyor)
+	received_date = Column(DateTime, default=utc_now)
+	created_at = Column(DateTime, default=utc_now)
+
+	fund = relationship("Fund", backref="collections")

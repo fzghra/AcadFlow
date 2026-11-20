@@ -90,9 +90,31 @@ class ExpenseResponse(BaseModel):
 		from_attributes = True
 
 
+class CollectionCreate(BaseModel):
+	fund_id: int
+	title: str
+	amount: float
+	status: str = "received"
+
+
+class CollectionResponse(BaseModel):
+	id: int
+	fund_id: int
+	title: str
+	amount: float
+	status: str
+	received_date: datetime
+	created_at: datetime
+
+	class Config:
+		from_attributes = True
+
+
 class DashboardMetrics(BaseModel):
 	total_funds_count: int
 	total_allocated_budget: float
+	total_collected_cash: float
 	total_spent: float
 	remaining_budget: float
+	net_cash_balance: float
 	utilization_rate_percent: float

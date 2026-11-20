@@ -1,79 +1,103 @@
-// Uygulamada kullanacağımız kullanıcı bilgilerinin tipi
 export type User = {
   id: number
   full_name: string
   email: string
 }
 
-// Yalnızca demo için kullanılan örnek kullanıcı
-const demoUser: User = {
-  id: 1,
-  full_name: 'Demo Kullanıcı',
-  email: 'deneme@example.com',
+type MessageResponse = {
+  message: string
+  delivery?: string
 }
 
-// Demo parolası
-let demoPassword = 'Deneme123!'
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
+).replace(/\/+$/, '')
 
-// Son sıfırlama isteği
-let resetRequest: {
-  email: string
-  expiresAt: number
-} | null = null
+// API'ye JSON gönderir ve hata mesajlarını işler.
+async function apiRequest<T>(
+  path: string,
+  method: 'POST' | 'PUT',
+  body: object,
+): Promise<T> {
+  let response: Response
 
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    })
+  } catch {
+    throw new Error(
+      'Sunucuya ulaşılamadı. Backend’in çalıştığını kontrol et.',
+    )
+  }
 
-// E-posta ve parolayı kontrol eden giriş fonksiyonu
+  const data: unknown = await response.json().catch(() => null)
+
+  if (!response.ok) {
+    const detail =
+      typeof data === 'object' && data !== null && 'detail' in data
+        ? data.detail
+        : undefined
+
+    throw new Error(
+      typeof detail === 'string'
+        ? detail
+        : response.status === 422
+          ? 'Gönderilen bilgiler geçersiz. Alanları kontrol et.'
+          : `İstek tamamlanamadı (${response.status}).`,
+    )
+  }
+
+  if (typeof data !== 'object' || data === null) {
+    throw new Error('Sunucudan geçerli bir yanıt alınamadı.')
+  }
+
+  return data as T
+}
+
+// Gerçek hesap bilgileriyle giriş yapar.
 export async function login(
   email: string,
   password: string,
 ): Promise<User> {
-  // Sunucudan cevap bekliyormuş gibi yarım saniye bekler
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, 500)
-  })
-
   const normalizedEmail = email.trim().toLowerCase()
 
-  if (
-    normalizedEmail !== demoUser.email ||
-    password !== demoPassword  ) {
-    throw new Error('E-posta veya parola hatalı.')
+  if (!normalizedEmail || !password) {
+    throw new Error('E-posta ve parolanı gir.')
   }
 
-  return { ...demoUser }
+  return apiRequest<User>('/api/accounts/login', 'POST', {
+    email: normalizedEmail,
+    password,
+  })
 }
 
-
-
-
-// Demo kullanıcının ad soyadını günceller
-export async function updateProfile(fullName: string): Promise<User> {
+// Giriş yapan kullanıcının adını günceller.
+export async function updateProfile(
+  userId: number,
+  fullName: string,
+): Promise<User> {
   const cleanName = fullName.trim()
+
+  if (!Number.isInteger(userId) || userId <= 0) {
+    throw new Error('Kullanıcı bilgisi bulunamadı. Tekrar giriş yap.')
+  }
 
   if (!cleanName) {
     throw new Error('Ad soyad boş bırakılamaz.')
   }
 
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, 500)
+  return apiRequest<User>(`/api/accounts/${userId}`, 'PUT', {
+    full_name: cleanName,
   })
-
-  demoUser.full_name = cleanName
-
-  return { ...demoUser }
 }
 
-
-
-
-
-
-
-
-
-
-
-// Demo parola sıfırlama isteği
+// Sunucudan parola sıfırlama kodu ister.
 export async function requestPasswordReset(
   email: string,
 ): Promise<string> {
@@ -83,51 +107,49 @@ export async function requestPasswordReset(
     throw new Error('E-posta adresini gir.')
   }
 
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, 500)
-  })
+  const result = await apiRequest<MessageResponse>(
+    '/api/accounts/forgot-password',
+    'POST',
+    { email: normalizedEmail },
+  )
 
-  if (normalizedEmail === demoUser.email) {
-    resetRequest = {
-      email: normalizedEmail,
-      expiresAt: Date.now() + 10 * 60 * 1000,
-    }
+  if (result.delivery === 'console_dev') {
+    return 'Test modu: E-posta gönderilmedi. Sıfırlama kodunu backend terminalinden alabilirsin.'
   }
 
-  return 'Bu adresle kayıtlı bir hesap varsa parola sıfırlama bilgileri gönderilecektir.'
+  return result.message
 }
 
-
-
-
-
-
+// Sunucunun ürettiği kodla yeni parolayı kaydeder.
 export async function resetPassword(
   email: string,
   resetCode: string,
   newPassword: string,
 ): Promise<string> {
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, 500)
-  })
-
   const normalizedEmail = email.trim().toLowerCase()
+  const cleanCode = resetCode.trim()
 
-  if (
-    !resetRequest ||
-    resetRequest.email !== normalizedEmail ||
-    Date.now() >= resetRequest.expiresAt ||
-    resetCode.trim() !== '123456'
-  ) {
-    throw new Error('Sıfırlama kodu geçersiz veya süresi dolmuş.')
+  if (!normalizedEmail) {
+    throw new Error('E-posta adresini gir.')
+  }
+
+  if (!/^\d{6}$/.test(cleanCode)) {
+    throw new Error('Sıfırlama kodu 6 rakamdan oluşmalıdır.')
   }
 
   if (!newPassword.trim()) {
     throw new Error('Yeni parola boş bırakılamaz.')
   }
 
-  demoPassword = newPassword
-  resetRequest = null
+  const result = await apiRequest<MessageResponse>(
+    '/api/accounts/reset-password',
+    'POST',
+    {
+      email: normalizedEmail,
+      reset_code: cleanCode,
+      new_password: newPassword,
+    },
+  )
 
-  return 'Parolan güncellendi. Yeni parolanla giriş yapabilirsin.'
+  return result.message
 }

@@ -21,7 +21,6 @@ if (currentUser) {
       <section className="auth-card" aria-labelledby="profile-title">
         <p className="brand">AcadFlow</p>
         <h1 id="profile-title">Profilim</h1>
-        <p className="demo-note">Demo ekranı</p>
 
         <form
           onSubmit={async (event) => {
@@ -35,7 +34,7 @@ if (currentUser) {
             setIsSubmitting(true)
 
             try {
-              const updatedUser = await updateProfile(fullName)
+              const updatedUser = await updateProfile(currentUser.id, fullName)
               setCurrentUser(updatedUser)
               setMessage('Profilin güncellendi.')
             } catch (err) {
@@ -117,7 +116,6 @@ return (
 
         <h1 id="login-title">Hesabına giriş yap</h1> {/*ana başlık*/}
         <p>Proje ve görevlerini tek yerden takip et.</p>
-        <p className="demo-note">Demo ekranı</p>
 
         <form
   onSubmit={async (event) => {
@@ -140,7 +138,7 @@ return (
     try {
       const user = await login(email, password)
       setCurrentUser(user)      /*Başarılı girişten dönen kullanıcı bilgisini saklıyoruz*/
-      setMessage(`Hoş geldin, ${user.full_name}. Demo girişi başarılı.`)
+      setMessage(`Hoş geldin, ${user.full_name}.`)
     } catch (err) {
       setError(
         err instanceof Error

@@ -23,7 +23,10 @@ function ResetPassword({
         <p className="brand">AcadFlow</p>
         <h1 id="new-password-title">Yeni parola belirle</h1>
         <p>{email}</p>
-        <p className="demo-note">Demo kodu: 123456</p>
+        <p className="demo-note">
+        Aldığın 6 haneli sıfırlama kodunu gir. Kod 15 dakika geçerlidir
+        ve tek kullanımlıktır.
+        </p>
 
         {!completed && (
           <form

@@ -36,7 +36,6 @@ function ForgotPassword({ onBack }: ForgotPasswordProps) {
         <p className="brand">AcadFlow</p>
         <h1 id="reset-title">Parolanı sıfırla</h1>
         <p>Hesabınla ilişkili e-posta adresini gir.</p>
-        <p className="demo-note">Demo: e-posta gönderilmez.</p>
 
         <form
           onSubmit={async (event) => {
@@ -66,12 +65,18 @@ function ForgotPassword({ onBack }: ForgotPasswordProps) {
         >
           <label htmlFor="reset-email">E-posta</label>
           <input
-            id="reset-email"
-            name="email"
-            type="email"
-            autoComplete="email"
-            placeholder="E-posta adresin"
-            required
+          id="reset-email"
+          name="email"
+          type="email"
+          autoComplete="email"
+          placeholder="E-posta adresin"
+          disabled={isSubmitting}
+          onChange={() => {
+              setMessage('')
+              setError('')
+              setResetEmail('')
+          }}
+          required
           />
 
           <button type="submit" disabled={isSubmitting}>
@@ -85,7 +90,7 @@ function ForgotPassword({ onBack }: ForgotPasswordProps) {
               disabled={isSubmitting}
               onClick={() => setShowNewPassword(true)}
               >
-              Demo: Yeni Parola Belirle
+              Yeni Parola Belirle             
               </button>
           )}
           <button

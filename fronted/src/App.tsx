@@ -3,6 +3,15 @@ import './App.css'
 import { login, updateProfile, type User } from './services/authService'
 import ForgotPassword from './components/ForgotPassword'
 
+function formatMembershipDate(value: string): string {
+  const isoDate = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value)
+    ? value
+    : `${value}Z`
+
+  return new Date(isoDate).toLocaleDateString('tr-TR', {
+    timeZone: 'Europe/Istanbul',
+  })
+}
 
 function App() {
   const [message, setMessage] = useState('')
@@ -16,7 +25,7 @@ function App() {
   // Giriş yapan kullanıcı varsa profilini gösterir
 
 if (currentUser) {
-  return (
+  return(
       <main className="auth-page">
       <section className="auth-card" aria-labelledby="profile-title">
         <p className="brand">AcadFlow</p>
@@ -62,7 +71,10 @@ if (currentUser) {
           <p>
             <strong>E-posta:</strong> {currentUser.email}
           </p>
-
+          <p>
+          <strong>Üyelik tarihi:</strong>{' '}
+          {formatMembershipDate(currentUser.created_at)}
+          </p>
           <button type="submit" disabled={isSubmitting}>
             {isSubmitting ? 'Kaydediliyor…' : 'Değişiklikleri Kaydet'}
           </button>

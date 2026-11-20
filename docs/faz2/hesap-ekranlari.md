@@ -20,7 +20,7 @@ sıfırlama kodu kaldırıldı.
 | email | Hesaba giriş ve hesap iletişimi için kullanılır. | Girişte kullanılır; profilde yalnızca görüntülenir. |
 | role | Kullanıcının rolünü belirtir. | API yanıtında bulunur; mevcut web ekranında gösterilmez. |
 | is_active | Hesabın kullanıma açık olup olmadığını belirtir. | Backend giriş sırasında kontrol eder. |
-| created_at | Hesabın oluşturulma zamanını tutar. | API yanıtında bulunur; mevcut web ekranında gösterilmez. |
+| created_at | Hesabın oluşturulma zamanını tutar. | API yanıtında bulunur; Profil ekranında Türkiye saatine göre, yalnızca görüntülenir. |
 
 Parola ve parola özeti, kullanıcı bilgisi döndüren API
 yanıtlarında ve profil ekranında gösterilmez.
@@ -85,12 +85,14 @@ Kullanıcının kayıtlı e-posta adresi ve parolasıyla giriş yapması.
 Giriş yapan kullanıcının hesap bilgilerini görüntülemesi
 ve adını, soyadını güncellemesi.
 
+
 ### Ekran
 
     Profilim
 
     Ad soyad: [                         ]
     E-posta:  kullanıcının e-posta adresi
+    Üyelik tarihi: [Kayıt tarihi]
 
     [ Değişiklikleri Kaydet ]
     [ Çıkış Yap ]
@@ -211,6 +213,7 @@ Testler 20–21 Kasım 2026 tarihlerinde gerçekleştirildi.
 | Kullanılmış kodu yeniden gönderme | Swagger | 400; kod reddedildi. |
 | Yeni parolayla giriş | Web | Profil ekranı açıldı. |
 | Önceki parolayla giriş | Web | Hata mesajı gösterildi; giriş reddedildi. |
+| Üyelik tarihi gösterimi | Web | Başarılı: Profilde 20.11.2026 olarak görüntülendi. |
 
 Gerçek SMTP ile e-posta teslimi bu yerel testte doğrulanmadı.
 Kodun 15 dakikalık süresi backend'de tanımlıdır;
@@ -233,6 +236,6 @@ süre sınırı ayrıca kontrollü bir testle doğrulanmalıdır.
 
 ### İlk taslaktan kalan arayüz maddeleri
 
-- Üyelik tarihi API yanıtında bulunuyor; profil ekranında henüz gösterilmiyor.
+- Üyelik tarihi API yanıtında bulunuyor;Profil ekranında Türkiye saatine göre, yalnızca görüntülenir.
 - Giriş sonrası Projeler ekranına yönlendirme henüz uygulanmadı.
   Mevcut hesap akışında Profilim ekranı açılıyor.

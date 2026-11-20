@@ -1,0 +1,23 @@
+/*Uygulamanın genel yazı ve renk ayarları */
+:root {
+  font-family: "Segoe UI", Arial, sans-serif;
+  color: #17243b;
+  background-color: #f3f6fb;
+}
+
+/* Kenarlık ve iç boşluklar, elemanın genişliğine dahil edilir */
+* {
+  box-sizing: border-box;
+}
+
+/* Tarayıcının varsayılan sayfa boşluğunu kaldırır */
+body {
+  margin: 0;
+  min-width: 320px;
+}
+
+/* Form elemanları da uygulamanın yazı tipini kullanır */
+input,
+button {
+  font: inherit;
+}

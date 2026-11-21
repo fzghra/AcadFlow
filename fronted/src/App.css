@@ -1,0 +1,113 @@
+/* Giriş kartını sayfanın ortasına yerleştirir */
+.auth-page {           /*React kodunda className="auth-card" yazdığımız bölümü seçer.*/
+  min-height: 100vh;
+  display: flex;        /*elemanları yerleştirmemizi sağlar*/
+  align-items: center;
+  justify-content: center;
+  padding: 24px;        /*kutunun iç boşluğunu belirler*/
+}
+
+/* Formun bulunduğu beyaz kart */
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  padding: 32px;
+  background-color: white;
+  border: 1px solid #dce4ef;
+  border-radius: 20px;      /*köşeleri yuvarlatır*/  
+  box-shadow: 0 16px 48px rgba(23, 36, 59, 0.08);
+}
+
+.auth-card .brand {
+  color: #1d4ed8;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.auth-card h1 {
+  margin: 0 0 12px;       /*kutunun dış boşluğunu belirler*/
+  font-size: 28px;
+  line-height: 1.2;
+}
+
+.auth-card p {
+  margin: 0 0 20px;
+  color: #526179;
+}
+
+.auth-card .demo-note {
+  display: inline-block;
+  padding: 5px 10px;
+  color: #1e40af;
+  background-color: #e8efff;
+  border-radius: 20px;
+  font-size: 13px;
+}
+
+/* Form elemanlarını alt alta dizer */
+.auth-card form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.auth-card label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.auth-card input {
+  width: 100%;
+  min-height: 46px;
+  margin-bottom: 12px;
+  padding: 12px;
+  color: #17243b;
+  background-color: white;
+  border: 1px solid #b8c6da;
+  border-radius: 10px;
+}
+
+.auth-card button {
+  min-height: 46px;
+  padding: 12px;
+  color: white;
+  background-color: #1d4ed8;
+  border: 0;
+  border-radius: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Fare düğmenin üzerine geldiğinde */
+.auth-card button:hover {            /*fare üzerindeyken uygulanır
+  background-color: #1e40af;
+}
+
+/* Klavyeyle seçilen alanı belirginleştirir */
+.auth-card input:focus-visible,
+.auth-card button:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 3px;
+}
+
+.auth-card .form-message {
+  margin: 20px 0 0;
+  padding: 12px;
+  color: #14532d;
+  background-color: #ecfdf5;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+
+/* Hata mesajını kırmızı gösterir */
+.auth-card .form-error {
+  color: #991b1b;
+  background-color: #fef2f2;
+}
+
+/* İşlem sırasında düğmenin görünümü */
+.auth-card button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}

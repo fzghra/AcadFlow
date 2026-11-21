@@ -1,8 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import secrets
-from typing import Optional
-from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi import FastAPI, Depends, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from database import engine, get_db
@@ -28,9 +27,31 @@ def utc_now():
 	return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-# Şifre ve sıfırlama kodlarını SHA-256 ile güvenli hash'lemek için yardımcı fonksiyon
 def hash_value(value: str) -> str:
 	return hashlib.sha256(value.encode()).hexdigest()
+
+
+def get_current_user(
+	x_user_id: int = Header(..., description="Giriş yapan kullanıcının ID'si"),
+	db: Session = Depends(get_db),
+) -> models.User:
+	user = db.query(models.User).filter(models.User.id == x_user_id).first()
+	if not user:
+		raise HTTPException(status_code=401, detail="Geçersiz kullanıcı kimliği (X-User-Id).")
+	if not user.is_active:
+		raise HTTPException(status_code=403, detail="Hesap pasif durumda.")
+	return user
+
+
+def get_membership(project_id: int, user_id: int, db: Session) -> models.ProjectMember | None:
+	return (
+		db.query(models.ProjectMember)
+		.filter(
+			models.ProjectMember.project_id == project_id,
+			models.ProjectMember.user_id == user_id,
+		)
+		.first()
+	)
 
 
 @app.get("/health")
@@ -150,177 +171,228 @@ def reset_password(request: schemas.ResetPasswordRequest, db: Session = Depends(
 	return {"message": "Şifreniz başarıyla güncellendi."}
 
 
-# --- FON, HARCAMA VE NAKİT TAHSİLAT ENDPOINT'LERİ ---
+# --- PROJE, ÜYELİK VE DAVET ENDPOINT'LERİ (FAZ 3) ---
 
-@app.post("/api/funds", response_model=schemas.FundResponse, status_code=201)
-def create_fund(fund: schemas.FundCreate, db: Session = Depends(get_db)):
-	owner = db.query(models.User).filter(models.User.id == fund.owner_id).first()
-	if not owner:
-		raise HTTPException(status_code=404, detail="Fon sahibi kullanıcı bulunamadı.")
-	existing = db.query(models.Fund).filter(models.Fund.grant_code == fund.grant_code).first()
-	if existing:
-		raise HTTPException(status_code=400, detail="Bu hibe kodu (grant_code) zaten mevcut.")
-	new_fund = models.Fund(**fund.model_dump())
-	db.add(new_fund)
+@app.post("/api/projects", response_model=schemas.ProjectResponse, status_code=status.HTTP_201_CREATED)
+def create_project(
+	payload: schemas.ProjectCreate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	new_project = models.Project(
+		**payload.model_dump(),
+		owner_id=current_user.id,
+	)
+	db.add(new_project)
+	db.flush()
+
+	owner_member = models.ProjectMember(
+		project_id=new_project.id,
+		user_id=current_user.id,
+		role="owner",
+	)
+	db.add(owner_member)
 	db.commit()
-	db.refresh(new_fund)
-	return new_fund
+	db.refresh(new_project)
+	return new_project
 
 
-@app.get("/api/funds", response_model=list[schemas.FundResponse])
-def list_funds(db: Session = Depends(get_db)):
-	return db.query(models.Fund).all()
-
-
-@app.get("/api/funds/{fund_id}", response_model=schemas.FundResponse)
-def get_fund(fund_id: int, db: Session = Depends(get_db)):
-	fund = db.query(models.Fund).filter(models.Fund.id == fund_id).first()
-	if not fund:
-		raise HTTPException(status_code=404, detail="Fon bulunamadı.")
-	return fund
-
-
-@app.post("/api/expenses", response_model=schemas.ExpenseResponse, status_code=201)
-def create_expense(expense: schemas.ExpenseCreate, db: Session = Depends(get_db)):
-	fund = db.query(models.Fund).filter(models.Fund.id == expense.fund_id).first()
-	if not fund:
-		raise HTTPException(status_code=404, detail="İlgili fon bulunamadı.")
-
-	# Bütçe aşım kontrolü
-	existing_expenses = (
-		db.query(models.Expense)
-		.filter(models.Expense.fund_id == fund.id, models.Expense.approved == True)
+@app.get("/api/projects", response_model=list[schemas.ProjectResponse])
+def list_my_projects(
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	projects = (
+		db.query(models.Project)
+		.join(models.ProjectMember, models.Project.id == models.ProjectMember.project_id)
+		.filter(models.ProjectMember.user_id == current_user.id)
+		.order_by(models.Project.created_at.desc())
 		.all()
 	)
-	current_spent = sum(e.amount for e in existing_expenses)
-	if current_spent + expense.amount > fund.total_budget:
-		raise HTTPException(
-			status_code=400,
-			detail=f"Bütçe aşımı! Kalan kullanılabilir bütçe: {fund.total_budget - current_spent}",
+	return projects
+
+
+@app.get("/api/projects/{project_id}", response_model=schemas.ProjectDetailResponse)
+def get_project_detail(
+	project_id: int,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	project = db.query(models.Project).filter(models.Project.id == project_id).first()
+	if not project:
+		raise HTTPException(status_code=404, detail="Proje bulunamadı.")
+
+	membership = get_membership(project_id, current_user.id, db)
+	if not membership:
+		raise HTTPException(status_code=403, detail="Bu projeyi görüntüleme yetkiniz yok.")
+
+	members_data = [
+		schemas.ProjectMemberResponse(
+			user_id=m.user.id,
+			full_name=m.user.full_name,
+			email=m.user.email,
+			role=m.role,
+			joined_at=m.joined_at,
 		)
+		for m in project.members
+	]
 
-	new_expense = models.Expense(**expense.model_dump())
-	db.add(new_expense)
+	return schemas.ProjectDetailResponse(
+		id=project.id,
+		title=project.title,
+		project_type=project.project_type,
+		description=project.description,
+		objectives=project.objectives,
+		start_date=project.start_date,
+		end_date=project.end_date,
+		owner_id=project.owner_id,
+		created_at=project.created_at,
+		members=members_data,
+	)
+
+
+@app.post("/api/projects/{project_id}/invitations", response_model=schemas.InvitationResponse, status_code=status.HTTP_201_CREATED)
+def invite_member_to_project(
+	project_id: int,
+	payload: schemas.InvitationCreate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	project = db.query(models.Project).filter(models.Project.id == project_id).first()
+	if not project:
+		raise HTTPException(status_code=404, detail="Proje bulunamadı.")
+
+	membership = get_membership(project_id, current_user.id, db)
+	if not membership or membership.role != "owner":
+		raise HTTPException(status_code=403, detail="Sadece proje sahibi (owner) üye davet edebilir.")
+
+	target_email = payload.invitee_email.lower().strip()
+	if target_email == current_user.email.lower():
+		raise HTTPException(status_code=400, detail="Kendinizi projeye davet edemezsiniz.")
+
+	existing_user = db.query(models.User).filter(models.User.email == target_email).first()
+	if existing_user and get_membership(project_id, existing_user.id, db):
+		raise HTTPException(status_code=400, detail="Bu kullanıcı zaten projenin üyesi.")
+
+	existing_invite = (
+		db.query(models.ProjectInvitation)
+		.filter(
+			models.ProjectInvitation.project_id == project_id,
+			models.ProjectInvitation.invitee_email == target_email,
+			models.ProjectInvitation.status == "pending",
+		)
+		.first()
+	)
+	if existing_invite:
+		raise HTTPException(status_code=400, detail="Bu e-posta adresine gönderilmiş bekleyen bir davet zaten var.")
+
+	invitation = models.ProjectInvitation(
+		project_id=project_id,
+		inviter_id=current_user.id,
+		invitee_email=target_email,
+		role=payload.role,
+		status="pending",
+	)
+	db.add(invitation)
 	db.commit()
-	db.refresh(new_expense)
-	return new_expense
+	db.refresh(invitation)
+
+	return schemas.InvitationResponse(
+		id=invitation.id,
+		project_id=invitation.project_id,
+		project_title=project.title,
+		inviter_id=invitation.inviter_id,
+		invitee_email=invitation.invitee_email,
+		role=invitation.role,
+		status=invitation.status,
+		created_at=invitation.created_at,
+	)
 
 
-@app.get("/api/expenses", response_model=list[schemas.ExpenseResponse])
-def list_expenses(fund_id: Optional[int] = None, db: Session = Depends(get_db)):
-	query = db.query(models.Expense)
-	if fund_id is not None:
-		query = query.filter(models.Expense.fund_id == fund_id)
-	return query.all()
+@app.get("/api/invitations/me", response_model=list[schemas.InvitationResponse])
+def list_my_invitations(
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	invitations = (
+		db.query(models.ProjectInvitation)
+		.filter(
+			models.ProjectInvitation.invitee_email == current_user.email.lower(),
+			models.ProjectInvitation.status == "pending",
+		)
+		.order_by(models.ProjectInvitation.created_at.desc())
+		.all()
+	)
+	return [
+		schemas.InvitationResponse(
+			id=inv.id,
+			project_id=inv.project_id,
+			project_title=inv.project.title,
+			inviter_id=inv.inviter_id,
+			invitee_email=inv.invitee_email,
+			role=inv.role,
+			status=inv.status,
+			created_at=inv.created_at,
+		)
+		for inv in invitations
+	]
 
 
-@app.post("/api/collections", response_model=schemas.CollectionResponse, status_code=201)
-def create_collection(collection: schemas.CollectionCreate, db: Session = Depends(get_db)):
-	fund = db.query(models.Fund).filter(models.Fund.id == collection.fund_id).first()
-	if not fund:
-		raise HTTPException(status_code=404, detail="İlgili fon bulunamadı.")
+@app.post("/api/invitations/{invitation_id}/respond")
+def respond_to_invitation(
+	invitation_id: int,
+	payload: schemas.InvitationRespond,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	invitation = db.query(models.ProjectInvitation).filter(models.ProjectInvitation.id == invitation_id).first()
+	if not invitation:
+		raise HTTPException(status_code=404, detail="Davet bulunamadı.")
 
-	new_collection = models.Collection(**collection.model_dump())
-	db.add(new_collection)
+	if invitation.invitee_email.lower() != current_user.email.lower():
+		raise HTTPException(status_code=403, detail="Bu davete yanıt verme yetkiniz yok.")
+
+	if invitation.status != "pending":
+		raise HTTPException(status_code=400, detail="Bu davet daha önce yanıtlanmış.")
+
+	if payload.action == "reject":
+		invitation.status = "rejected"
+		db.commit()
+		return {"message": "Proje daveti reddedildi.", "status": "rejected"}
+
+	invitation.status = "accepted"
+	if not get_membership(invitation.project_id, current_user.id, db):
+		new_member = models.ProjectMember(
+			project_id=invitation.project_id,
+			user_id=current_user.id,
+			role=invitation.role,
+		)
+		db.add(new_member)
+
 	db.commit()
-	db.refresh(new_collection)
-	return new_collection
+	return {"message": "Proje daveti kabul edildi.", "status": "accepted", "project_id": invitation.project_id}
 
 
-@app.get("/api/collections", response_model=list[schemas.CollectionResponse])
-def list_collections(fund_id: Optional[int] = None, db: Session = Depends(get_db)):
-	query = db.query(models.Collection)
-	if fund_id is not None:
-		query = query.filter(models.Collection.fund_id == fund_id)
-	return query.all()
+@app.get("/api/projects/{project_id}/members", response_model=list[schemas.ProjectMemberResponse])
+def list_project_members(
+	project_id: int,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	project = db.query(models.Project).filter(models.Project.id == project_id).first()
+	if not project:
+		raise HTTPException(status_code=404, detail="Proje bulunamadı.")
 
+	if not get_membership(project_id, current_user.id, db):
+		raise HTTPException(status_code=403, detail="Bu projenin üyelerini görüntüleme yetkiniz yok.")
 
-@app.get("/api/metrics/dashboard", response_model=schemas.DashboardMetrics)
-def get_dashboard_metrics(db: Session = Depends(get_db)):
-	funds = db.query(models.Fund).all()
-	expenses = db.query(models.Expense).filter(models.Expense.approved == True).all()
-	collections = db.query(models.Collection).filter(models.Collection.status == "received").all()
-
-	total_budget = sum(f.total_budget for f in funds)
-	total_collected = sum(c.amount for c in collections)
-	total_spent = sum(e.amount for e in expenses)
-	remaining_budget = total_budget - total_spent
-	net_cash = total_collected - total_spent
-	rate = round((total_spent / total_budget) * 100, 2) if total_budget > 0 else 0.0
-
-	return {
-		"total_funds_count": len(funds),
-		"total_allocated_budget": total_budget,
-		"total_collected_cash": total_collected,
-		"total_spent": total_spent,
-		"remaining_budget": remaining_budget,
-		"net_cash_balance": net_cash,
-		"utilization_rate_percent": rate,
-	}
-@app.get("/api/metrics/funds/{fund_id}", response_model=schemas.FundMetricsResponse)
-def get_fund_metrics(fund_id: int, db: Session = Depends(get_db)):
-    fund = db.query(models.Fund).filter(models.Fund.id == fund_id).first()
-    if not fund:
-        raise HTTPException(status_code=404, detail="Fon bulunamadı.")
-
-    expenses = (
-        db.query(models.Expense)
-        .filter(models.Expense.fund_id == fund.id, models.Expense.approved == True)
-        .all()
-    )
-    collections = (
-        db.query(models.Collection)
-        .filter(models.Collection.fund_id == fund.id, models.Collection.status == "received")
-        .all()
-    )
-
-    total_collected = sum(c.amount for c in collections)
-    total_spent = sum(e.amount for e in expenses)
-    remaining_budget = fund.total_budget - total_spent
-    net_cash = total_collected - total_spent
-    rate = round((total_spent / fund.total_budget) * 100, 2) if fund.total_budget > 0 else 0.0
-
-    return {
-        "fund_id": fund.id,
-        "title": fund.title,
-        "grant_code": fund.grant_code,
-        "currency": fund.currency,
-        "total_budget": fund.total_budget,
-        "total_collected_cash": total_collected,
-        "total_spent": total_spent,
-        "remaining_budget": remaining_budget,
-        "net_cash_balance": net_cash,
-        "utilization_rate_percent": rate,
-    }
-
-
-@app.get("/api/metrics/expenses-by-category", response_model=list[schemas.CategoryBreakdownItem])
-def get_expenses_by_category(fund_id: Optional[int] = None, db: Session = Depends(get_db)):
-    query = db.query(models.Expense).filter(models.Expense.approved == True)
-    if fund_id is not None:
-        query = query.filter(models.Expense.fund_id == fund_id)
-
-    expenses = query.all()
-    grand_total = sum(e.amount for e in expenses)
-
-    category_map: dict[str, dict] = {}
-    for exp in expenses:
-        cat = exp.category or "general"
-        if cat not in category_map:
-            category_map[cat] = {"total_amount": 0.0, "expense_count": 0}
-        category_map[cat]["total_amount"] += exp.amount
-        category_map[cat]["expense_count"] += 1
-
-    result = []
-    for cat, data in category_map.items():
-        pct = round((data["total_amount"] / grand_total) * 100, 2) if grand_total > 0 else 0.0
-        result.append(
-            {
-                "category": cat,
-                "total_amount": data["total_amount"],
-                "expense_count": data["expense_count"],
-                "percentage_of_spent": pct,
-            }
-        )
-
-    return sorted(result, key=lambda x: x["total_amount"], reverse=True)
+	return [
+		schemas.ProjectMemberResponse(
+			user_id=m.user.id,
+			full_name=m.user.full_name,
+			email=m.user.email,
+			role=m.role,
+			joined_at=m.joined_at,
+		)
+		for m in project.members
+	]

@@ -48,9 +48,11 @@ function App() {
     if (currentPage === 'projects') {
       return (
         <Projects
-          fullName={currentUser.full_name}
-          onOpenProfile={openProfile}
-          onLogout={logout}
+        key={currentUser.id}
+        userId={currentUser.id}
+        fullName={currentUser.full_name}
+        onOpenProfile={openProfile}
+        onLogout={logout}
         />
       )
     }

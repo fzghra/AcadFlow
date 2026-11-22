@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String
+from sqlalchemy import Boolean, Column, Date, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import relationship
 
 from database import Base
@@ -24,6 +24,12 @@ class User(Base):
 	reset_codes = relationship(
 		"PasswordResetCode", back_populates="user", cascade="all, delete-orphan"
 	)
+	owned_projects = relationship(
+		"Project", back_populates="owner", cascade="all, delete-orphan"
+	)
+	memberships = relationship(
+		"ProjectMember", back_populates="user", cascade="all, delete-orphan"
+	)
 
 
 class PasswordResetCode(Base):
@@ -39,43 +45,51 @@ class PasswordResetCode(Base):
 	user = relationship("User", back_populates="reset_codes")
 
 
-class Fund(Base):
-	__tablename__ = "funds"
+class Project(Base):
+	__tablename__ = "projects"
 
 	id = Column(Integer, primary_key=True, index=True)
 	title = Column(String, nullable=False)
-	grant_code = Column(String, unique=True, index=True, nullable=False)
-	total_budget = Column(Float, nullable=False)
-	currency = Column(String, default="TRY")
+	project_type = Column(String, nullable=False)
+	description = Column(Text, nullable=True)
+	objectives = Column(Text, nullable=True)
+	start_date = Column(Date, nullable=True)
+	end_date = Column(Date, nullable=True)
 	owner_id = Column(Integer, ForeignKey("users.id"), nullable=False)
 	created_at = Column(DateTime, default=utc_now)
 
-	owner = relationship("User", backref="funds")
+	owner = relationship("User", back_populates="owned_projects")
+	members = relationship(
+		"ProjectMember", back_populates="project", cascade="all, delete-orphan"
+	)
+	invitations = relationship(
+		"ProjectInvitation", back_populates="project", cascade="all, delete-orphan"
+	)
 
 
-class Expense(Base):
-	__tablename__ = "expenses"
-
-	id = Column(Integer, primary_key=True, index=True)
-	fund_id = Column(Integer, ForeignKey("funds.id"), nullable=False)
-	title = Column(String, nullable=False)
-	category = Column(String, default="general")
-	amount = Column(Float, nullable=False)
-	approved = Column(Boolean, default=True)
-	created_at = Column(DateTime, default=utc_now)
-
-	fund = relationship("Fund", backref="expenses")
-
-
-class Collection(Base):
-	__tablename__ = "collections"
+class ProjectMember(Base):
+	__tablename__ = "project_members"
 
 	id = Column(Integer, primary_key=True, index=True)
-	fund_id = Column(Integer, ForeignKey("funds.id"), nullable=False)
-	title = Column(String, nullable=False)
-	amount = Column(Float, nullable=False)
-	status = Column(String, default="received")  # received (tahsil edildi) | pending (bekleniyor)
-	received_date = Column(DateTime, default=utc_now)
+	project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
+	user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+	role = Column(String, default="researcher", nullable=False)
+	joined_at = Column(DateTime, default=utc_now)
+
+	project = relationship("Project", back_populates="members")
+	user = relationship("User", back_populates="memberships")
+
+
+class ProjectInvitation(Base):
+	__tablename__ = "project_invitations"
+
+	id = Column(Integer, primary_key=True, index=True)
+	project_id = Column(Integer, ForeignKey("projects.id"), nullable=False)
+	inviter_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+	invitee_email = Column(String, index=True, nullable=False)
+	role = Column(String, default="researcher", nullable=False)
+	status = Column(String, default="pending", nullable=False)
 	created_at = Column(DateTime, default=utc_now)
 
-	fund = relationship("Fund", backref="collections")
+	project = relationship("Project", back_populates="invitations")
+	inviter = relationship("User")

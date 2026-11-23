@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createProject, listProjects } from '../services/projectService'
 import type { Project, ProjectInput } from '../types/project'
 import ProjectForm from './ProjectForm'
+import ProjectDetails from './ProjectDetails'
+import InvitationsPanel from './InvitationsPanel'
 import './Projects.css'
 
 type ProjectsProps = {
@@ -16,6 +18,11 @@ type ProjectListState =
   | { status: 'error'; message: string }
   | { status: 'ready'; projects: Project[] }
 
+type View =
+  | { kind: 'projects' }
+  | { kind: 'details'; projectId: number }
+  | { kind: 'invitations' }
+
 function formatDate(value: string | null): string {
   return value ? value.split('-').reverse().join('.') : 'Belirtilmedi'
 }
@@ -28,8 +35,21 @@ function Projects({ userId, fullName, onOpenProfile, onLogout }: ProjectsProps) 
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [message, setMessage] = useState('')
+  const [view, setView] = useState<View>({ kind: 'projects' })
+  const [isChildBusy, setIsChildBusy] = useState(false)
   const saveInProgress = useRef(false)
   const isMounted = useRef(false)
+  const isBusy = isSaving || isChildBusy
+
+  function openProject(projectId: number) {
+    setMessage('')
+    setView({ kind: 'details', projectId })
+  }
+
+  function returnToProjects() {
+    setView({ kind: 'projects' })
+    setReload((value) => value + 1)
+  }
 
   useEffect(() => {
     isMounted.current = true
@@ -87,12 +107,31 @@ function Projects({ userId, fullName, onOpenProfile, onLogout }: ProjectsProps) 
     <main className="auth-page">
       <section className="auth-card" aria-labelledby="projects-title">
         <p className="brand">AcadFlow</p>
-        <h1 id="projects-title">Projelerim</h1>
+        <h1 id="projects-title">
+          {view.kind === 'details' ? 'Proje Ayrıntıları' : view.kind === 'invitations' ? 'Davetlerim' : 'Projelerim'}
+        </h1>
         <p>Hoş geldin, {fullName}.</p>
 
         {message && <p className="form-message" role="status">{message}</p>}
 
-        {showForm ? (
+        {view.kind === 'details' ? (
+          <ProjectDetails
+            key={`${userId}:${view.projectId}`}
+            userId={userId}
+            projectId={view.projectId}
+            onBack={returnToProjects}
+            onBusyChange={setIsChildBusy}
+          />
+        ) : view.kind === 'invitations' ? (
+          <InvitationsPanel
+            key={userId}
+            userId={userId}
+            onBack={returnToProjects}
+            onBusyChange={setIsChildBusy}
+            onMembershipChanged={() => setReload((value) => value + 1)}
+            onOpenProject={openProject}
+          />
+        ) : showForm ? (
           <ProjectForm
             initialData={preview}
             onPreview={(project) => {
@@ -164,6 +203,9 @@ function Projects({ userId, fullName, onOpenProfile, onLogout }: ProjectsProps) 
                     {project.objectives && <p><strong>Hedefler:</strong> {project.objectives}</p>}
                     <p><strong>Başlangıç:</strong> {formatDate(project.start_date)}</p>
                     <p><strong>Bitiş:</strong> {formatDate(project.end_date)}</p>
+                    <button type="button" disabled={isBusy} onClick={() => openProject(project.id)}>
+                      Projeyi Aç
+                    </button>
                   </article>
                 ))}
               </section>
@@ -179,14 +221,20 @@ function Projects({ userId, fullName, onOpenProfile, onLogout }: ProjectsProps) 
               <button type="button" onClick={() => setReload((value) => value + 1)}>
                 Listeyi Yenile
               </button>
+              <button
+                type="button"
+                onClick={() => { setMessage(''); setView({ kind: 'invitations' }) }}
+              >
+                Davetlerim
+              </button>
             </nav>
           </>
         )}
 
         {!showForm && (
           <nav className="projects-nav" aria-label="Hesap işlemleri">
-            <button type="button" disabled={isSaving} onClick={onOpenProfile}>Profilim</button>
-            <button type="button" disabled={isSaving} onClick={onLogout}>Çıkış Yap</button>
+            <button type="button" disabled={isBusy} onClick={onOpenProfile}>Profilim</button>
+            <button type="button" disabled={isBusy} onClick={onLogout}>Çıkış Yap</button>
           </nav>
         )}
       </section>

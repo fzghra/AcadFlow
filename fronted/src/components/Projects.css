@@ -53,6 +53,45 @@
   overflow-wrap: anywhere;
 }
 
+.project-members {
+  display: grid;
+  gap: 1rem;
+  list-style: none;
+  padding: 0;
+}
+
+.project-members li {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid #dbe3f0;
+  overflow-wrap: anywhere;
+}
+
+.project-invitation-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.project-invitation-form input,
+.project-invitation-form select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid #b9c7df;
+  border-radius: 0.75rem;
+  background: #fff;
+  color: #17243c;
+  font: inherit;
+}
+
+.project-invitation-form input:focus-visible,
+.project-invitation-form select:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
 @media (max-width: 480px) {
   .project-date-fields,
   .project-form-actions {

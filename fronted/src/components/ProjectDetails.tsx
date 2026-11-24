@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createInvitation, getProject, listProjectMembers } from '../services/projectService'
 import type { InvitationRole, ProjectDetail, ProjectMember } from '../types/project'
+import TaskDraftPanel from './TaskDraftPanel'
 
 type Props = {
   userId: number
@@ -43,6 +44,7 @@ function ProjectDetails({ userId, projectId, onBack, onBusyChange }: Props) {
   const [isInviting, setIsInviting] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [showTaskDraft, setShowTaskDraft] = useState(false)
   const isMounted = useRef(false)
   const inProgress = useRef(false)
 
@@ -111,6 +113,18 @@ function ProjectDetails({ userId, projectId, onBack, onBusyChange }: Props) {
     }
   }
 
+  if (showTaskDraft && canInvite && state.status === 'ready') {
+    return (
+      <TaskDraftPanel
+        userId={userId}
+        projectId={projectId}
+        projectTitle={state.project.title}
+        members={state.members}
+        onBack={() => setShowTaskDraft(false)}
+      />
+    )
+  }
+
   return (
     <section aria-label="Proje bilgileri ve üyeler">
       {state.status === 'loading' && <p role="status">Proje bilgileri yükleniyor…</p>}
@@ -130,6 +144,11 @@ function ProjectDetails({ userId, projectId, onBack, onBusyChange }: Props) {
             <p><strong>Başlangıç:</strong> {formatDate(state.project.start_date)}</p>
             <p><strong>Bitiş:</strong> {formatDate(state.project.end_date)}</p>
             {membership && <p><strong>Projedeki rolün:</strong> {roleName(membership.role)}</p>}
+            {canInvite && (
+              <button type="button" disabled={isInviting} onClick={() => setShowTaskDraft(true)}>
+                Görev Taslağı Hazırla
+              </button>
+            )}
           </article>
 
           <section className="project-preview" aria-labelledby="members-title">

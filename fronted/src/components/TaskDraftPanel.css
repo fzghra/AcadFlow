@@ -1,0 +1,92 @@
+.task-draft {
+  margin-top: 1.5rem;
+}
+
+.task-draft h2,
+.task-draft h3,
+.task-draft p,
+.task-draft li {
+  overflow-wrap: anywhere;
+}
+
+.task-draft-note {
+  padding: 0.75rem 0;
+  color: #52647d;
+}
+
+.task-draft-form,
+.task-draft-field,
+.task-draft-actions {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.task-draft-form {
+  margin-top: 1.5rem;
+}
+
+.task-draft-field {
+  min-width: 0;
+  gap: 0.4rem;
+}
+
+.task-draft-form input,
+.task-draft-form select,
+.task-draft-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid #b9c7df;
+  border-radius: 0.75rem;
+  background: #fff;
+  color: #17243c;
+  font: inherit;
+}
+
+.task-draft-form textarea {
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.task-draft-form input:focus-visible,
+.task-draft-form select:focus-visible,
+.task-draft-form textarea:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.task-draft-form [aria-invalid='true'] {
+  border-color: #b42318;
+}
+
+.task-draft-error {
+  color: #b42318;
+  font-size: 0.9rem;
+}
+
+.task-draft-help {
+  margin: 0;
+  color: #52647d;
+  font-size: 0.9rem;
+}
+
+.task-draft-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.task-draft-actions {
+  margin-top: 1.5rem;
+}
+
+.task-draft .project-preview p {
+  white-space: pre-wrap;
+}
+
+@media (max-width: 480px) {
+  .task-draft-columns {
+    grid-template-columns: 1fr;
+  }
+}

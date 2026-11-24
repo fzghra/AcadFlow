@@ -396,3 +396,506 @@ def list_project_members(
 		)
 		for m in project.members
 	]
+
+
+# ==============================================================================
+# FAZ 4: GÖREV, ALT GÖREV, KONTROL LİSTESİ, BAĞIMLILIK VE KANBAN (İŞ KURALLARI)
+# ==============================================================================
+
+# Görev Durum Geçiş Tablosu (State Machine)
+# Görev dağılımı belgesindeki sınır gereği: Hangi durumdan hangi durumlara geçilebileceğini tanımlar.
+# Örneğin "todo" aşamasındaki bir görev doğrudan "approved" (onaylandı) yapılamaz.
+ALLOWED_TASK_TRANSITIONS: dict[str, set[str]] = {
+	"todo": {"in_progress"},
+	"in_progress": {"todo", "in_review"},
+	"in_review": {"in_progress", "revision_requested", "approved"},
+	"revision_requested": {"in_progress", "in_review"},
+	"approved": {"revision_requested"},
+}
+
+
+def get_project_and_verify_member(
+	project_id: int, user_id: int, db: Session
+) -> tuple[models.Project, models.ProjectMember]:
+	"""
+	Projenin varlığını ve isteği yapan kullanıcının bu projeye üye olduğunu doğrular.
+	Yetkisiz erişimleri merkezi olarak 403/404 hatalarıyla engeller.
+	"""
+	project = db.query(models.Project).filter(models.Project.id == project_id).first()
+	if not project:
+		raise HTTPException(status_code=404, detail="Proje bulunamadı.")
+
+	membership = get_membership(project_id, user_id, db)
+	if not membership:
+		raise HTTPException(status_code=403, detail="Bu projenin görevlerine erişim yetkiniz yok.")
+
+	return project, membership
+
+
+def get_task_and_verify_member(
+	task_id: int, user_id: int, db: Session
+) -> tuple[models.Task, models.ProjectMember]:
+	"""Görevi veritabanından getirir ve kullanıcının ilgili projenin üyesi olduğunu doğrular."""
+	task = db.query(models.Task).filter(models.Task.id == task_id).first()
+	if not task:
+		raise HTTPException(status_code=404, detail="Görev bulunamadı.")
+
+	membership = get_membership(task.project_id, user_id, db)
+	if not membership:
+		raise HTTPException(status_code=403, detail="Bu göreve erişim yetkiniz yok.")
+
+	return task, membership
+
+
+def has_dependency_cycle(start_task_id: int, target_depends_on_id: int, db: Session) -> bool:
+	"""
+	Görev bağımlılıklarında döngü (cycle) oluşup oluşmadığını Derinlik Öncelikli Arama (DFS) ile kontrol eder.
+	Kural: 'start_task_id', 'target_depends_on_id' görevine bağımlı kılınmak isteniyor.
+	Eğer 'target_depends_on_id' görevinden başlayarak mevcut bağımlılıklar takip edildiğinde
+	tekrar 'start_task_id' görevine ulaşılabiliyorsa döngü (A -> B -> A) var demektir.
+	"""
+	if start_task_id == target_depends_on_id:
+		return True
+
+	visited: set[int] = set()
+	stack: list[int] = [target_depends_on_id]
+
+	while stack:
+		current_id = stack.pop()
+		if current_id == start_task_id:
+			return True
+		if current_id in visited:
+			continue
+		visited.add(current_id)
+
+		# Mevcut görevin bağımlı olduğu tüm üst önkoşul görevlerini yığına ekle
+		prereqs = (
+			db.query(models.TaskDependency.depends_on_task_id)
+			.filter(models.TaskDependency.task_id == current_id)
+			.all()
+		)
+		for (prereq_id,) in prereqs:
+			if prereq_id not in visited:
+				stack.append(prereq_id)
+
+	return False
+
+
+def build_task_response(task: models.Task) -> schemas.TaskResponse:
+	"""SQLAlchemy Task nesnesini kontrol listesi ilerleme oranıyla birlikte API yanıtına dönüştürür."""
+	total_items = len(task.checklist_items)
+	completed_items = sum(1 for item in task.checklist_items if item.is_completed)
+
+	return schemas.TaskResponse(
+		id=task.id,
+		project_id=task.project_id,
+		parent_task_id=task.parent_task_id,
+		title=task.title,
+		description=task.description,
+		expected_output=task.expected_output,
+		status=task.status,
+		priority=task.priority,
+		due_date=task.due_date,
+		assignee_id=task.assignee_id,
+		assignee_name=task.assignee.full_name if task.assignee else None,
+		created_by=task.created_by,
+		created_at=task.created_at,
+		updated_at=task.updated_at,
+		checklist_progress=f"{completed_items}/{total_items}",
+	)
+
+
+# --- GÖREV OLUŞTURMA, LİSTELEME VE KANBAN ENDPOINT'LERİ ---
+
+@app.post("/api/projects/{project_id}/tasks", response_model=schemas.TaskResponse, status_code=status.HTTP_201_CREATED)
+def create_task(
+	project_id: int,
+	payload: schemas.TaskCreate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""
+	Projeye yeni bir görev veya alt görev ekler.
+	Uygulanan İş Kuralları:
+	1. Viewer (salt okunur) rolündeki üyeler görev oluşturamaz.
+	2. Sorumlu kişi (assignee_id) belirtilmişse mutlaka bu projenin üyesi olmalıdır.
+	3. Alt görev (parent_task_id) belirtilmişse ana görev mutlaka aynı projeye ait olmalıdır.
+	"""
+	_, membership = get_project_and_verify_member(project_id, current_user.id, db)
+	if membership.role == "viewer":
+		raise HTTPException(status_code=403, detail="İzleyici (viewer) rolündeki üyeler görev oluşturamaz.")
+
+	# Kural 1: Proje dışından birine görev atanamaz
+	if payload.assignee_id is not None:
+		assignee_membership = get_membership(project_id, payload.assignee_id, db)
+		if not assignee_membership:
+			raise HTTPException(
+				status_code=400,
+				detail="Atanmak istenen kullanıcı bu projenin üyesi değil.",
+			)
+
+	# Kural 2: Alt görev başka bir projedeki ana göreve bağlanamaz
+	if payload.parent_task_id is not None:
+		parent_task = db.query(models.Task).filter(models.Task.id == payload.parent_task_id).first()
+		if not parent_task:
+			raise HTTPException(status_code=404, detail="Belirtilen üst görev bulunamadı.")
+		if parent_task.project_id != project_id:
+			raise HTTPException(
+				status_code=400,
+				detail="Alt görev farklı bir projedeki göreve bağlanamaz.",
+			)
+
+	new_task = models.Task(
+		project_id=project_id,
+		parent_task_id=payload.parent_task_id,
+		title=payload.title.strip(),
+		description=payload.description,
+		expected_output=payload.expected_output,
+		priority=payload.priority,
+		due_date=payload.due_date,
+		assignee_id=payload.assignee_id,
+		created_by=current_user.id,
+		status="todo",
+	)
+	db.add(new_task)
+	db.commit()
+	db.refresh(new_task)
+	return build_task_response(new_task)
+
+
+@app.get("/api/projects/{project_id}/tasks", response_model=list[schemas.TaskResponse])
+def list_project_tasks(
+	project_id: int,
+	status_filter: str | None = None,
+	assignee_id: int | None = None,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Projedeki görevleri listeler; isteğe bağlı olarak durum veya sorumlu kişiye göre filtreler."""
+	get_project_and_verify_member(project_id, current_user.id, db)
+
+	query = db.query(models.Task).filter(models.Task.project_id == project_id)
+	if status_filter:
+		query = query.filter(models.Task.status == status_filter)
+	if assignee_id is not None:
+		query = query.filter(models.Task.assignee_id == assignee_id)
+
+	tasks = query.order_by(models.Task.created_at.desc()).all()
+	return [build_task_response(t) for t in tasks]
+
+
+@app.get("/api/projects/{project_id}/kanban", response_model=schemas.KanbanBoardResponse)
+def get_project_kanban_board(
+	project_id: int,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""
+	Web panelindeki Kanban panosu için projedeki görevleri 5 iş akışı sütununa
+	(todo, in_progress, in_review, revision_requested, approved) ayrılmış şekilde döndürür.
+	"""
+	get_project_and_verify_member(project_id, current_user.id, db)
+	tasks = (
+		db.query(models.Task)
+		.filter(models.Task.project_id == project_id)
+		.order_by(models.Task.created_at.asc())
+		.all()
+	)
+
+	board = {
+		"todo": [],
+		"in_progress": [],
+		"in_review": [],
+		"revision_requested": [],
+		"approved": [],
+	}
+	for t in tasks:
+		if t.status in board:
+			board[t.status].append(build_task_response(t))
+
+	return schemas.KanbanBoardResponse(project_id=project_id, **board)
+
+
+@app.get("/api/tasks/{task_id}", response_model=schemas.TaskDetailResponse)
+def get_task_detail(
+	task_id: int,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Tek bir görevin detaylarını, alt görevlerini, kontrol listesini, bağımlılıklarını ve yorumlarını getirir."""
+	task, _ = get_task_and_verify_member(task_id, current_user.id, db)
+	base_data = build_task_response(task).model_dump()
+
+	# Bağımlı olunan önkoşul görevleri sorgula
+	dep_rows = (
+		db.query(models.TaskDependency)
+		.filter(models.TaskDependency.task_id == task.id)
+		.all()
+	)
+	dependencies = [
+		schemas.TaskDependencyResponse(
+			id=d.id,
+			task_id=d.task_id,
+			depends_on_task_id=d.depends_on_task_id,
+			depends_on_task_title=d.depends_on_task.title,
+			depends_on_task_status=d.depends_on_task.status,
+			created_at=d.created_at,
+		)
+		for d in dep_rows
+	]
+
+	subtasks = [
+		schemas.SubtaskSummaryResponse(
+			id=st.id,
+			title=st.title,
+			status=st.status,
+			priority=st.priority,
+			assignee_id=st.assignee_id,
+			due_date=st.due_date,
+		)
+		for st in task.subtasks
+	]
+
+	comments = [
+		schemas.TaskCommentResponse(
+			id=c.id,
+			task_id=c.task_id,
+			user_id=c.user_id,
+			author_name=c.author.full_name,
+			content=c.content,
+			created_at=c.created_at,
+		)
+		for c in task.comments
+	]
+
+	return schemas.TaskDetailResponse(
+		**base_data,
+		subtasks=subtasks,
+		checklist_items=task.checklist_items,
+		dependencies=dependencies,
+		comments=comments,
+	)
+
+
+@app.put("/api/tasks/{task_id}", response_model=schemas.TaskResponse)
+def update_task(
+	task_id: int,
+	payload: schemas.TaskUpdate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Görevin başlık, açıklama, öncelik, teslim tarihi veya sorumlu üye bilgilerini günceller."""
+	task, membership = get_task_and_verify_member(task_id, current_user.id, db)
+	if membership.role == "viewer":
+		raise HTTPException(status_code=403, detail="İzleyici rolündeki üyeler görevi düzenleyemez.")
+
+	update_data = payload.model_dump(exclude_unset=True)
+
+	# Sorumlu kişi değiştiriliyorsa yeni kişinin de proje üyesi olduğu doğrulanır
+	if "assignee_id" in update_data and update_data["assignee_id"] is not None:
+		if not get_membership(task.project_id, update_data["assignee_id"], db):
+			raise HTTPException(
+				status_code=400,
+				detail="Atanmak istenen kullanıcı bu projenin üyesi değil.",
+			)
+
+	for field, value in update_data.items():
+		setattr(task, field, value.strip() if isinstance(value, str) else value)
+
+	db.commit()
+	db.refresh(task)
+	return build_task_response(task)
+
+
+@app.patch("/api/tasks/{task_id}/status", response_model=schemas.TaskResponse)
+def transition_task_status(
+	task_id: int,
+	payload: schemas.TaskStatusUpdate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""
+	Görevin durumunu iş akışı kurallarına göre günceller (State Transition).
+	İş Kuralları:
+	1. Yalnızca ALLOWED_TASK_TRANSITIONS tablosunda tanımlı geçerli geçişlere izin verilir.
+	2. Görev 'in_progress' veya 'in_review' aşamasına geçiriliyorsa önkoşul (bağımlı)
+	   görevlerin tamamlanmış ('approved') olması kontrol edilir.
+	"""
+	task, membership = get_task_and_verify_member(task_id, current_user.id, db)
+	if membership.role == "viewer":
+		raise HTTPException(status_code=403, detail="İzleyici rolündeki üyeler görev durumunu değiştiremez.")
+
+	new_status = payload.status
+	if new_status == task.status:
+		return build_task_response(task)
+
+	allowed_next = ALLOWED_TASK_TRANSITIONS.get(task.status, set())
+	if new_status not in allowed_next:
+		raise HTTPException(
+			status_code=400,
+			detail=f"Geçersiz durum geçişi: '{task.status}' durumundan '{new_status}' durumuna doğrudan geçilemez.",
+		)
+
+	# Önkoşul görevler bitmeden görevin başlatılmasını veya onaya gönderilmesini engelle
+	if new_status in {"in_progress", "in_review"}:
+		incomplete_deps = (
+			db.query(models.TaskDependency)
+			.join(models.Task, models.TaskDependency.depends_on_task_id == models.Task.id)
+			.filter(
+				models.TaskDependency.task_id == task.id,
+				models.Task.status != "approved",
+			)
+			.all()
+		)
+		if incomplete_deps:
+			blocking_titles = ", ".join(d.depends_on_task.title for d in incomplete_deps)
+			raise HTTPException(
+				status_code=400,
+				detail=f"Önkoşul görevler henüz onaylanmadı: {blocking_titles}",
+			)
+
+	task.status = new_status
+	db.commit()
+	db.refresh(task)
+	return build_task_response(task)
+
+
+# --- KONTROL LİSTESİ (CHECKLIST) ENDPOINT'LERİ ---
+
+@app.post("/api/tasks/{task_id}/checklist", response_model=schemas.ChecklistItemResponse, status_code=status.HTTP_201_CREATED)
+def add_checklist_item(
+	task_id: int,
+	payload: schemas.ChecklistItemCreate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Göreve yeni bir kontrol listesi (alt adım) maddesi ekler."""
+	task, membership = get_task_and_verify_member(task_id, current_user.id, db)
+	if membership.role == "viewer":
+		raise HTTPException(status_code=403, detail="İzleyici rolündeki üyeler kontrol listesi düzenleyemez.")
+
+	item = models.TaskChecklistItem(task_id=task.id, content=payload.content.strip())
+	db.add(item)
+	db.commit()
+	db.refresh(item)
+	return item
+
+
+@app.patch("/api/checklist/{item_id}", response_model=schemas.ChecklistItemResponse)
+def update_checklist_item(
+	item_id: int,
+	payload: schemas.ChecklistItemUpdate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Kontrol listesi maddesini tamamlandı olarak işaretler veya metnini günceller."""
+	item = db.query(models.TaskChecklistItem).filter(models.TaskChecklistItem.id == item_id).first()
+	if not item:
+		raise HTTPException(status_code=404, detail="Kontrol listesi maddesi bulunamadı.")
+
+	_, membership = get_task_and_verify_member(item.task_id, current_user.id, db)
+	if membership.role == "viewer":
+		raise HTTPException(status_code=403, detail="İzleyici rolündeki üyeler kontrol listesi düzenleyemez.")
+
+	if payload.content is not None:
+		item.content = payload.content.strip()
+	if payload.is_completed is not None:
+		item.is_completed = payload.is_completed
+
+	db.commit()
+	db.refresh(item)
+	return item
+
+
+# --- GÖREV BAĞIMLILIKLARI (DEPENDENCIES) ENDPOINT'LERİ ---
+
+@app.post("/api/tasks/{task_id}/dependencies", response_model=schemas.TaskDependencyResponse, status_code=status.HTTP_201_CREATED)
+def add_task_dependency(
+	task_id: int,
+	payload: schemas.TaskDependencyCreate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""
+	Bir göreve önkoşul görevi bağlar.
+	Uygulanan İş Kuralları:
+	1. İki görev aynı projeye ait olmalıdır.
+	2. Aynı bağımlılık mükerrer olarak eklenemez.
+	3. Döngüsel bağımlılık (A -> B ve B -> A) DFS algoritması ile tespit edilip reddedilir.
+	"""
+	task, membership = get_task_and_verify_member(task_id, current_user.id, db)
+	if membership.role == "viewer":
+		raise HTTPException(status_code=403, detail="İzleyici rolündeki üyeler bağımlılık tanımlayamaz.")
+
+	prereq_task = db.query(models.Task).filter(models.Task.id == payload.depends_on_task_id).first()
+	if not prereq_task:
+		raise HTTPException(status_code=404, detail="Önkoşul olarak seçilen görev bulunamadı.")
+
+	if prereq_task.project_id != task.project_id:
+		raise HTTPException(
+			status_code=400,
+			detail="Farklı projelerdeki görevler arasında bağımlılık kurulamaz.",
+		)
+
+	existing_dep = (
+		db.query(models.TaskDependency)
+		.filter(
+			models.TaskDependency.task_id == task.id,
+			models.TaskDependency.depends_on_task_id == prereq_task.id,
+		)
+		.first()
+	)
+	if existing_dep:
+		raise HTTPException(status_code=400, detail="Bu bağımlılık zaten tanımlanmış.")
+
+	# Kural 3: Döngüsel bağımlılık kontrolü (Faz 4 kabul kriteri)
+	if has_dependency_cycle(task.id, prereq_task.id, db):
+		raise HTTPException(
+			status_code=400,
+			detail="Döngüsel bağımlılık tespit edildi: Görevler birbirini kilitleyecek şekilde bağlanamaz.",
+		)
+
+	dep = models.TaskDependency(task_id=task.id, depends_on_task_id=prereq_task.id)
+	db.add(dep)
+	db.commit()
+	db.refresh(dep)
+
+	return schemas.TaskDependencyResponse(
+		id=dep.id,
+		task_id=dep.task_id,
+		depends_on_task_id=dep.depends_on_task_id,
+		depends_on_task_title=prereq_task.title,
+		depends_on_task_status=prereq_task.status,
+		created_at=dep.created_at,
+	)
+
+
+# --- GÖREV YORUMLARI (COMMENTS) ENDPOINT'LERİ ---
+
+@app.post("/api/tasks/{task_id}/comments", response_model=schemas.TaskCommentResponse, status_code=status.HTTP_201_CREATED)
+def add_task_comment(
+	task_id: int,
+	payload: schemas.TaskCommentCreate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Proje üyelerinin görev altına yorum eklemesini sağlar."""
+	task, _ = get_task_and_verify_member(task_id, current_user.id, db)
+
+	comment = models.TaskComment(
+		task_id=task.id,
+		user_id=current_user.id,
+		content=payload.content.strip(),
+	)
+	db.add(comment)
+	db.commit()
+	db.refresh(comment)
+
+	return schemas.TaskCommentResponse(
+		id=comment.id,
+		task_id=comment.task_id,
+		user_id=comment.user_id,
+		author_name=current_user.full_name,
+		content=comment.content,
+		created_at=comment.created_at,
+	)

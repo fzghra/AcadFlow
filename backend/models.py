@@ -7,10 +7,16 @@ from database import Base
 
 
 def utc_now():
+	"""Veritabanı kayıtları için zaman diliminden bağımsız (naive) UTC zaman damgası üretir."""
 	return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+# ============================================================================
+# FAZ 2: KULLANICI VE HESAP YÖNETİMİ MODELLERİ
+# ============================================================================
+
 class User(Base):
+	"""Sistemdeki akademisyen ve araştırmacı kullanıcıları temsil eden ana tablo."""
 	__tablename__ = "users"
 
 	id = Column(Integer, primary_key=True, index=True)
@@ -30,9 +36,19 @@ class User(Base):
 	memberships = relationship(
 		"ProjectMember", back_populates="user", cascade="all, delete-orphan"
 	)
+	created_tasks = relationship(
+		"Task", foreign_keys="Task.created_by", back_populates="creator"
+	)
+	assigned_tasks = relationship(
+		"Task", foreign_keys="Task.assignee_id", back_populates="assignee"
+	)
+	task_comments = relationship(
+		"TaskComment", back_populates="author", cascade="all, delete-orphan"
+	)
 
 
 class PasswordResetCode(Base):
+	"""Parola sıfırlama işlemlerinde tek kullanımlık ve süreli doğrulama kodlarını tutar."""
 	__tablename__ = "password_reset_codes"
 
 	id = Column(Integer, primary_key=True, index=True)
@@ -45,7 +61,12 @@ class PasswordResetCode(Base):
 	user = relationship("User", back_populates="reset_codes")
 
 
+# ============================================================================
+# FAZ 3: PROJE, ÜYELİK VE DAVET YÖNETİMİ MODELLERİ
+# ============================================================================
+
 class Project(Base):
+	"""Akademik araştırma projelerini ve temel meta verilerini saklayan tablo."""
 	__tablename__ = "projects"
 
 	id = Column(Integer, primary_key=True, index=True)
@@ -65,9 +86,13 @@ class Project(Base):
 	invitations = relationship(
 		"ProjectInvitation", back_populates="project", cascade="all, delete-orphan"
 	)
+	tasks = relationship(
+		"Task", back_populates="project", cascade="all, delete-orphan"
+	)
 
 
 class ProjectMember(Base):
+	"""Projeler ve kullanıcılar arasındaki çoka-çok (N:M) üyelik ve rol ilişkisini tutar."""
 	__tablename__ = "project_members"
 
 	id = Column(Integer, primary_key=True, index=True)
@@ -81,6 +106,7 @@ class ProjectMember(Base):
 
 
 class ProjectInvitation(Base):
+	"""Proje sahibinin araştırmacıları projeye davet etme süreçlerini ve durumunu yönetir."""
 	__tablename__ = "project_invitations"
 
 	id = Column(Integer, primary_key=True, index=True)
@@ -93,3 +119,89 @@ class ProjectInvitation(Base):
 
 	project = relationship("Project", back_populates="invitations")
 	inviter = relationship("User")
+
+
+# ============================================================================
+# FAZ 4: GÖREV, ALT GÖREV, KONTROL LİSTESİ, BAĞIMLILIK VE YORUM MODELLERİ
+# ============================================================================
+
+class Task(Base):
+	"""
+	Projeler altındaki iş paketlerini ve görevleri tutan ana tablo.
+	Self-referential (kendi kendine referans) parent_task_id alanı sayesinde
+	hiyerarşik alt görev (subtask) yapısını destekler.
+	"""
+	__tablename__ = "tasks"
+
+	id = Column(Integer, primary_key=True, index=True)
+	project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+	parent_task_id = Column(Integer, ForeignKey("tasks.id"), nullable=True, index=True)
+	title = Column(String, nullable=False)
+	description = Column(Text, nullable=True)
+	expected_output = Column(Text, nullable=True)
+	status = Column(String, default="todo", nullable=False, index=True)
+	priority = Column(String, default="medium", nullable=False)
+	due_date = Column(Date, nullable=True)
+	assignee_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+	created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+	created_at = Column(DateTime, default=utc_now)
+	updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+	project = relationship("Project", back_populates="tasks")
+	creator = relationship("User", foreign_keys=[created_by], back_populates="created_tasks")
+	assignee = relationship("User", foreign_keys=[assignee_id], back_populates="assigned_tasks")
+
+	parent_task = relationship("Task", remote_side=[id], back_populates="subtasks")
+	subtasks = relationship("Task", back_populates="parent_task", cascade="all, delete-orphan")
+
+	checklist_items = relationship(
+		"TaskChecklistItem", back_populates="task", cascade="all, delete-orphan"
+	)
+	comments = relationship(
+		"TaskComment", back_populates="task", cascade="all, delete-orphan"
+	)
+
+
+class TaskChecklistItem(Base):
+	"""Bir görevin tamamlanması için gereken alt kontrol adımlarını (to-do maddeleri) tutar."""
+	__tablename__ = "task_checklist_items"
+
+	id = Column(Integer, primary_key=True, index=True)
+	task_id = Column(Integer, ForeignKey("tasks.id"), nullable=False, index=True)
+	content = Column(String, nullable=False)
+	is_completed = Column(Boolean, default=False, nullable=False)
+	created_at = Column(DateTime, default=utc_now)
+
+	task = relationship("Task", back_populates="checklist_items")
+
+
+class TaskDependency(Base):
+	"""
+	Görevler arası önkoşul (bağımlılık) ilişkilerini saklar.
+	task_id: Bağımlı olan görev (ör. Veri Analizi)
+	depends_on_task_id: Önce tamamlanması gereken görev (ör. Veri Toplama)
+	Döngüsel bağımlılıklar (A -> B -> A) API katmanında DFS algoritması ile engellenir.
+	"""
+	__tablename__ = "task_dependencies"
+
+	id = Column(Integer, primary_key=True, index=True)
+	task_id = Column(Integer, ForeignKey("tasks.id"), nullable=False, index=True)
+	depends_on_task_id = Column(Integer, ForeignKey("tasks.id"), nullable=False, index=True)
+	created_at = Column(DateTime, default=utc_now)
+
+	task = relationship("Task", foreign_keys=[task_id])
+	depends_on_task = relationship("Task", foreign_keys=[depends_on_task_id])
+
+
+class TaskComment(Base):
+	"""Proje üyelerinin görev bazlı iletişim, soru ve ilerleme notlarını tutar."""
+	__tablename__ = "task_comments"
+
+	id = Column(Integer, primary_key=True, index=True)
+	task_id = Column(Integer, ForeignKey("tasks.id"), nullable=False, index=True)
+	user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+	content = Column(Text, nullable=False)
+	created_at = Column(DateTime, default=utc_now)
+
+	task = relationship("Task", back_populates="comments")
+	author = relationship("User", back_populates="task_comments")

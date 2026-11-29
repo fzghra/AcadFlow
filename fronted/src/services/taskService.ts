@@ -1,4 +1,4 @@
-import type { ChecklistItem, ChecklistItemUpdate, SubtaskSummary, Task, TaskCreateInput, TaskDetail, TaskFilters } from '../types/task'
+import type { ChecklistItem, ChecklistItemUpdate, SubtaskSummary, Task, TaskComment, TaskCreateInput, TaskDetail, TaskFilters } from '../types/task'
 import { taskPriorities } from '../types/task'
 import { isTaskDate } from '../utils/taskDraft'
 
@@ -176,6 +176,23 @@ function readSubtask(data: unknown, taskId: number): SubtaskSummary {
   }
 }
 
+function readComment(data: unknown, taskId: number): TaskComment {
+  const value = record(data)
+  // Backend saat dilimi belirtmediğinde tarih UTC olarak kaydedilmiştir.
+  const createdAt = typeof value.created_at === 'string'
+    ? /(?:Z|[+-]\d{2}:\d{2})$/i.test(value.created_at) ? value.created_at : `${value.created_at}Z`
+    : ''
+  if (!validId(value.id) || value.task_id !== taskId || !validId(value.user_id) ||
+      typeof value.author_name !== 'string' || typeof value.content !== 'string' || !value.content.trim() ||
+      !/^\d{4}-\d{2}-\d{2}T/.test(createdAt) || !Number.isFinite(Date.parse(createdAt))) {
+    throw new Error('Yorum yanıtı bu görevle veya beklenen alanlarla eşleşmiyor.')
+  }
+  return {
+    id: value.id, task_id: taskId, user_id: value.user_id, author_name: value.author_name,
+    content: value.content, created_at: createdAt,
+  }
+}
+
 function readItems<T extends { id: number }>(data: unknown, reader: (item: unknown) => T): T[] {
   if (data === undefined) return []
   if (!Array.isArray(data)) throw new Error('Görev ayrıntısında liste bekleniyordu.')
@@ -193,7 +210,27 @@ export async function getTaskDetail(userId: number, projectId: number, taskId: n
     ...task,
     subtasks: readItems(data.subtasks, (item) => readSubtask(item, taskId)),
     checklist_items: readItems(data.checklist_items, (item) => readChecklistItem(item, taskId)),
+    comments: readItems(data.comments, (item) => readComment(item, taskId)),
   }
+}
+
+export async function addTaskComment(userId: number, taskId: number, content: string): Promise<TaskComment> {
+  checkId(taskId)
+  if (typeof content !== 'string' || !content.trim()) throw new Error('Yorumunu yaz.')
+  const body = { content: content.trim() }
+  let data: unknown
+  try {
+    data = await request(userId, `/api/tasks/${taskId}/comments`, { body, detail: true })
+  } catch (cause) {
+    if ((cause instanceof TaskApiError && (cause.status >= 500 || cause.status === 408)) ||
+        (cause instanceof Error && cause.name === 'AbortError')) throw new TaskResultUnknownError(true)
+    throw cause
+  }
+  try {
+    const comment = readComment(data, taskId)
+    if (comment.user_id !== userId || comment.content !== body.content) throw new Error('Yorum kaydı doğrulanamadı.')
+    return comment
+  } catch { throw new TaskResultUnknownError(true) }
 }
 
 export async function addChecklistItem(userId: number, taskId: number, content: string): Promise<ChecklistItem> {

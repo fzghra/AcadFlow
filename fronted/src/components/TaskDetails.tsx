@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { addChecklistItem, createTask, getTaskDetail, TaskApiError, TaskResultUnknownError, updateChecklistItem } from '../services/taskService'
+import { addChecklistItem, addTaskComment, createTask, getTaskDetail, TaskApiError, TaskResultUnknownError, updateChecklistItem } from '../services/taskService'
 import type { ProjectMember } from '../types/project'
 import type { ChecklistItem, TaskDetail, TaskDraft } from '../types/task'
 import { taskPriorities } from '../types/task'
@@ -19,19 +19,24 @@ type Props = {
   onOpenTask: (id: number) => void
   onBusyChange: (busy: boolean) => void
 }
-type Operation = 'subtask' | 'add' | 'toggle' | 'edit'
+type Operation = 'subtask' | 'add' | 'toggle' | 'edit' | 'comment'
 const statusName = (value: string) => Object.hasOwn(statusNames, value) ? statusNames[value]! : value
 const priorityName = (value: string) => {
   const priority = taskPriorities.find((item) => item === value)
   return priority ? priorityNames[priority] : value
 }
 const dateName = (value: string | null) => value ? value.split('-').reverse().join('.') : 'Belirtilmedi'
+const commentDate = (value: string) => new Date(value).toLocaleString('tr-TR', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+  timeZone: 'Europe/Istanbul',
+})
 
 function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, onBack, backLabel, onOpenTask, onBusyChange }: Props) {
   const prefix = useId()
   const heading = useRef<HTMLHeadingElement>(null)
   const addInput = useRef<HTMLInputElement>(null)
   const editInput = useRef<HTMLInputElement>(null)
+  const commentInput = useRef<HTMLTextAreaElement>(null)
   const mounted = useRef(false)
   const inFlight = useRef(false)
   const [task, setTask] = useState<TaskDetail | null>(null)
@@ -48,10 +53,17 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
   const [contentError, setContentError] = useState('')
   const [editing, setEditing] = useState<{ id: number; content: string } | null>(null)
   const [editError, setEditError] = useState('')
+  const [commentContent, setCommentContent] = useState('')
+  const [commentError, setCommentError] = useState('')
+  const [commentSaveError, setCommentSaveError] = useState('')
+  const [unconfirmedComment, setUnconfirmedComment] = useState(false)
   const membership = members.find((member) => member.user_id === userId)
   const canEdit = membership?.role === 'owner' || membership?.role === 'researcher'
   const busy = operation !== null
-  const canWrite = canEdit && !busy && !loading && !needsReload && !loadError
+  const ready = !busy && !loading && !needsReload && !loadError
+  const canWrite = canEdit && ready
+  // Yorum adresi tüm proje üyelerine açık; görev düzenleme yetkisi ayrı kalır.
+  const canComment = Boolean(membership) && ready && !unconfirmedComment
 
   useEffect(() => {
     mounted.current = true
@@ -67,7 +79,7 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
     getTaskDetail(userId, projectId, taskId, controller.signal)
       .then((value) => {
         if (!active) return
-        setTask(value); setNeedsReload(false); setError('')
+        setTask(value); setNeedsReload(false); setError(''); setCommentSaveError('')
       })
       .catch((cause: unknown) => {
         if (!active) return
@@ -79,19 +91,24 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
   }, [userId, projectId, taskId, membership, reload])
 
   async function mutate<T,>(kind: Operation, action: () => Promise<T>, confirmed: (result: T) => void) {
-    if (inFlight.current || !canWrite) return
+    if (inFlight.current || !(kind === 'comment' ? canComment : canWrite)) return
     inFlight.current = true
     setOperation(kind); setError(''); setNotice(''); onBusyChange(true)
+    if (kind === 'comment') setCommentSaveError('')
     try {
       const result = await action()
       if (mounted.current) confirmed(result)
     } catch (cause) {
       if (!mounted.current) return
+      const message = cause instanceof TaskResultUnknownError ? new TaskResultUnknownError(true).message
+        : cause instanceof Error ? cause.message : 'İşlem tamamlanamadı.'
       if (cause instanceof TaskResultUnknownError) {
         setNeedsReload(true)
         if (kind === 'subtask') setUnconfirmedSubtask(true)
-        setError(new TaskResultUnknownError(true).message)
-      } else setError(cause instanceof Error ? cause.message : 'İşlem tamamlanamadı.')
+        if (kind === 'comment') setUnconfirmedComment(true)
+      }
+      if (kind === 'comment') setCommentSaveError(message)
+      else setError(message)
     } finally {
       inFlight.current = false
       if (mounted.current) { setOperation(null); onBusyChange(false) }
@@ -137,6 +154,19 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
     if (!editing.content.trim()) { setEditError('Kontrol listesi maddesini yaz.'); editInput.current?.focus(); return }
     void mutate('edit', () => updateChecklistItem(userId, taskId, editing.id, { content: editing.content }), (item) => {
       replaceItem(item); setEditing(null); setEditError(''); setNotice('Madde metni güncellendi.')
+    })
+  }
+
+  function sendComment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!canComment) return
+    if (!commentContent.trim()) { setCommentError('Yorumunu yaz.'); commentInput.current?.focus(); return }
+    void mutate('comment', () => addTaskComment(userId, taskId, commentContent), (saved) => {
+      setTask((current) => current ? {
+        ...current, comments: [...current.comments.filter((comment) => comment.id !== saved.id), saved],
+      } : current)
+      setCommentContent(''); setCommentError(''); setCommentSaveError(''); setNotice('Yorum eklendi.')
+      commentInput.current?.focus()
     })
   }
 
@@ -240,6 +270,41 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
           <button type="submit" disabled={!canWrite}>{operation === 'add' ? 'Ekleniyor…' : 'Madde Ekle'}</button>
         </form>}
         {operation === 'toggle' && <p role="status">Madde güncelleniyor…</p>}
+      </section>
+
+      <section className="task-detail-section" aria-labelledby={`${prefix}-comments`}>
+        <h3 id={`${prefix}-comments`}>Yorumlar ({task.comments.length})</h3>
+        {task.comments.length === 0 ? <p>Henüz yorum bulunmuyor.</p> : <ol className="task-comments">
+          {task.comments.map((comment) => <li key={comment.id}>
+            <article>
+              <header>
+                <strong>{comment.author_name.trim() || `Kullanıcı #${comment.user_id}`}</strong>
+                <time dateTime={comment.created_at}>{commentDate(comment.created_at)}</time>
+              </header>
+              <p>{comment.content}</p>
+            </article>
+          </li>)}
+        </ol>}
+        <form className="task-comment-form" onSubmit={sendComment} noValidate>
+          <label htmlFor={`${prefix}-comment`}>Yeni yorum</label>
+          <textarea id={`${prefix}-comment`} ref={commentInput} name="comment_content" rows={4}
+            value={commentContent} disabled={busy || unconfirmedComment}
+            aria-invalid={Boolean(commentError)} aria-describedby={commentError ? `${prefix}-comment-error` : undefined}
+            onChange={(event) => { setCommentContent(event.target.value); setCommentError(''); setCommentSaveError('') }} />
+          {commentError && <p id={`${prefix}-comment-error`} className="form-error" role="alert">{commentError}</p>}
+          {commentSaveError && <p className="form-message form-error" role="alert">{commentSaveError}</p>}
+          {unconfirmedComment && <p className="form-message" role="status">
+            {needsReload || loadError
+              ? 'Son gönderimin sonucu doğrulanamadı. Görev Bilgilerini Yenile ile yorumları kontrol et.'
+              : 'Yorumlar yeniden yüklendi. Son yorumunu listede kontrol ettikten sonra Yeni Yorum Yaz ile devam edebilirsin.'}
+          </p>}
+          <button type="submit" disabled={!canComment}>{operation === 'comment' ? 'Gönderiliyor…' : 'Yorum Ekle'}</button>
+          {unconfirmedComment && <button type="button" disabled={!ready}
+            onClick={() => {
+              setUnconfirmedComment(false); setCommentContent(''); setCommentError(''); setCommentSaveError(''); setError('')
+              requestAnimationFrame(() => commentInput.current?.focus())
+            }}>Yeni Yorum Yaz</button>}
+        </form>
       </section>
     </>)}
     {!showSubtaskForm && <nav className="projects-nav" aria-label="Görev ayrıntısından dönüş">

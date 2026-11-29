@@ -71,7 +71,17 @@ export type ChecklistItemUpdate = {
   is_completed?: boolean
 }
 
+export type TaskComment = {
+  id: number
+  task_id: number
+  user_id: number
+  author_name: string
+  content: string
+  created_at: string
+}
+
 export type TaskDetail = Task & {
   subtasks: SubtaskSummary[]
   checklist_items: ChecklistItem[]
+  comments: TaskComment[]
 }

@@ -98,6 +98,60 @@
 .task-details .checklist-form input[aria-invalid='true'] { border-color: #b42318; }
 .task-details button:disabled { cursor: not-allowed; }
 
+.task-details .task-comments {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-details .task-comments > li {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid #dbe3f0;
+  border-radius: 0.75rem;
+}
+
+.task-details .task-comments header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  overflow-wrap: anywhere;
+}
+
+.task-details .task-comments time { color: #53627a; font-size: 0.875rem; }
+.task-details .task-comments p { margin: 0.65rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.task-details .task-comment-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.65rem;
+  width: 100%;
+  min-width: 0;
+  margin: 1rem 0;
+  padding: 0;
+}
+
+.task-details .task-comment-form label { margin: 0; font-weight: 700; }
+.task-details .task-comment-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 7rem;
+  margin: 0;
+  padding: 0.65rem;
+  border: 1px solid #b9c7df;
+  border-radius: 0.65rem;
+  resize: vertical;
+  font: inherit;
+}
+
+.task-details .task-comment-form textarea:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
+.task-details .task-comment-form textarea[aria-invalid='true'] { border-color: #b42318; }
+
 @media (max-width: 640px) {
   .task-details .task-checklist > li,
   .task-details .task-subtasks > li { align-items: stretch; flex-direction: column; }

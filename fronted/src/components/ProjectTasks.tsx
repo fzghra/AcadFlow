@@ -5,6 +5,7 @@ import type { Task, TaskDraft } from '../types/task'
 import { taskPriorities, taskStatuses } from '../types/task'
 import { priorityNames, statusNames } from '../utils/taskDraft'
 import TaskDraftPanel from './TaskDraftPanel'
+import TaskDetails from './TaskDetails'
 import './ProjectTasks.css'
 
 type Props = {
@@ -30,6 +31,7 @@ function ProjectTasksEditor({ userId, projectId, projectTitle, members, onBack, 
   const [knownStatuses, setKnownStatuses] = useState<string[]>([...taskStatuses])
   const [view, setView] = useState<'list' | 'kanban'>('list')
   const [showForm, setShowForm] = useState(false)
+  const [taskTrail, setTaskTrail] = useState<number[]>([])
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [message, setMessage] = useState('')
@@ -113,6 +115,8 @@ function ProjectTasksEditor({ userId, projectId, projectTitle, members, onBack, 
         </dl>
         {task.description && <p><strong>Açıklama:</strong> {task.description}</p>}
         {task.expected_output && <p><strong>Beklenen çıktı:</strong> {task.expected_output}</p>}
+        <button type="button" disabled={isSaving} aria-label={`“${task.title}” görevinin ayrıntısını aç`}
+          onClick={() => setTaskTrail([task.id])}>Görev Ayrıntısını Aç</button>
       </article>
     )
   }
@@ -123,6 +127,19 @@ function ProjectTasksEditor({ userId, projectId, projectTitle, members, onBack, 
       <button type="button" onClick={onBack}>Proje Ayrıntılarına Dön</button>
     </section>
   )
+
+  const selectedTask = taskTrail.at(-1)
+  if (selectedTask !== undefined) return <TaskDetails userId={userId} projectId={projectId}
+    projectTitle={projectTitle} taskId={selectedTask} members={members} onBusyChange={onBusyChange}
+    backLabel={taskTrail.length > 1 ? 'Önceki Göreve Dön' : 'Görev Listesine Dön'}
+    onOpenTask={(id) => setTaskTrail((current) => {
+      const index = current.indexOf(id)
+      return index < 0 ? [...current, id] : current.slice(0, index + 1)
+    })}
+    onBack={() => {
+      if (taskTrail.length === 1) setReload((value) => value + 1)
+      setTaskTrail((current) => current.slice(0, -1))
+    }} />
 
   return (
     <section className="project-tasks" aria-labelledby={`${prefix}-heading`}>
@@ -146,6 +163,7 @@ function ProjectTasksEditor({ userId, projectId, projectTitle, members, onBack, 
             <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}>Liste</button>
             <button type="button" aria-pressed={view === 'kanban'} onClick={() => setView('kanban')}>Kanban</button>
           </div>
+          <h3>Görevleri Filtrele</h3>
           <form className="task-filters" aria-label="Görev filtreleri" onSubmit={(event) => event.preventDefault()}>
             <label htmlFor={`${prefix}-status`}>Durum
               <select id={`${prefix}-status`} value={filters.status} disabled={isSaving}

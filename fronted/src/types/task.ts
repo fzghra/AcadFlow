@@ -56,3 +56,22 @@ export type TaskFilters = {
   status?: string
   assignee_id?: number
 }
+
+export type SubtaskSummary = Pick<Task, 'id' | 'title' | 'status' | 'priority' | 'assignee_id' | 'due_date'>
+
+export type ChecklistItem = {
+  id: number
+  task_id: number
+  content: string
+  is_completed: boolean
+}
+
+export type ChecklistItemUpdate = {
+  content?: string
+  is_completed?: boolean
+}
+
+export type TaskDetail = Task & {
+  subtasks: SubtaskSummary[]
+  checklist_items: ChecklistItem[]
+}

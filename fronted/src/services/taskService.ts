@@ -1,4 +1,4 @@
-import type { Task, TaskCreateInput, TaskFilters } from '../types/task'
+import type { ChecklistItem, ChecklistItemUpdate, SubtaskSummary, Task, TaskCreateInput, TaskDetail, TaskFilters } from '../types/task'
 import { taskPriorities } from '../types/task'
 import { isTaskDate } from '../utils/taskDraft'
 
@@ -10,6 +10,15 @@ export class TaskApiError extends Error {
     super(message)
     this.name = 'TaskApiError'
     this.status = status
+  }
+}
+
+export class TaskResultUnknownError extends Error {
+  constructor(detail = false, message?: string) {
+    super(message ?? (detail
+      ? 'İşlem sonucu doğrulanamadı. Yeniden denemeden önce Görev Bilgilerini Yenile düğmesine bas.'
+      : 'Kayıt sonucu doğrulanamadı. Yeniden denemeden önce görev listesini kontrol et.'))
+    this.name = 'TaskResultUnknownError'
   }
 }
 
@@ -31,17 +40,24 @@ function errorMessage(data: unknown, status: number): string {
     case 401: return 'Oturum bilgisi doğrulanamadı. Yeniden giriş yap.'
     case 403: return 'Bu görev işlemi için yetkin bulunmuyor.'
     case 404: return 'Görev işlemi kullanılamıyor. Projeyi yeniden açıp dene.'
-    case 422: return 'Görev bilgileri kabul edilmedi. Sorumlu, öncelik ve tarih alanlarını kontrol et.'
+    case 422: return 'Girilen bilgiler kabul edilmedi. İşaretli alanları kontrol et.'
     default: return `Görev işlemi tamamlanamadı. Sunucu yanıtı: ${status}.`
   }
 }
 
-async function request(userId: number, path: string, body?: TaskCreateInput, signal?: AbortSignal): Promise<unknown> {
+type RequestOptions = {
+  body?: TaskCreateInput | ChecklistItemUpdate
+  signal?: AbortSignal
+  method?: 'GET' | 'POST' | 'PATCH'
+  detail?: boolean
+}
+
+async function request(userId: number, path: string, { body, signal, method, detail = false }: RequestOptions = {}): Promise<unknown> {
   checkId(userId)
   let response: Response
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
-      method: body ? 'POST' : 'GET',
+      method: method ?? (body ? 'POST' : 'GET'),
       // Projede halen kullanılan kimlik başlığı. Token geçişi backend ile birlikte yapılacak.
       headers: { Accept: 'application/json', 'X-User-Id': String(userId), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
@@ -49,17 +65,15 @@ async function request(userId: number, path: string, body?: TaskCreateInput, sig
     })
   } catch (cause) {
     if (cause instanceof Error && cause.name === 'AbortError') throw cause
-    throw new Error(body
-      ? 'Kayıt sonucu doğrulanamadı. Yeniden denemeden önce görev listesini kontrol et.'
-      : 'Görevler yüklenemedi. Sunucu bağlantısını kontrol et.')
+    if (body) throw new TaskResultUnknownError(detail)
+    throw new Error('Görev bilgileri yüklenemedi. Sunucu bağlantısını kontrol et.')
   }
   let data: unknown
   try { data = await response.json() }
   catch {
     if (!response.ok) throw new TaskApiError(errorMessage(null, response.status), response.status)
-    throw new Error(body
-      ? 'Kayıt sonucu doğrulanamadı. Yeniden denemeden önce görev listesini kontrol et.'
-      : 'Sunucudan geçerli görev yanıtı alınamadı.')
+    if (body) throw new TaskResultUnknownError(detail)
+    throw new Error('Sunucudan geçerli görev yanıtı alınamadı.')
   }
   if (!response.ok) throw new TaskApiError(errorMessage(data, response.status), response.status)
   return data
@@ -105,7 +119,7 @@ export async function listTasks(userId: number, projectId: number, filters: Task
     query.set('assignee_id', String(filters.assignee_id))
   }
   const suffix = query.size ? `?${query.toString()}` : ''
-  const data = await request(userId, `/api/projects/${projectId}/tasks${suffix}`, undefined, signal)
+  const data = await request(userId, `/api/projects/${projectId}/tasks${suffix}`, { signal })
   if (!Array.isArray(data)) throw new Error('Sunucudan görev listesi bekleniyordu.')
   return data.map((task) => readTask(task, projectId))
 }
@@ -124,7 +138,90 @@ export async function createTask(userId: number, projectId: number, input: TaskC
     expected_output: input.expected_output.trim(), priority: input.priority,
     due_date: input.due_date, assignee_id: input.assignee_id, parent_task_id: input.parent_task_id,
   }
-  const data = await request(userId, `/api/projects/${projectId}/tasks`, body)
-  try { return readTask(data, projectId) }
-  catch { throw new Error('Kayıt yanıtı doğrulanamadı. Yeniden denemeden önce görev listesini kontrol et.') }
+  const data = await request(userId, `/api/projects/${projectId}/tasks`, { body })
+  try {
+    const task = readTask(data, projectId)
+    if (task.parent_task_id !== input.parent_task_id || task.id === input.parent_task_id) throw new Error('Üst görev uyuşmuyor.')
+    return task
+  }
+  catch { throw new TaskResultUnknownError(false, 'Kayıt yanıtı doğrulanamadı. Yeniden denemeden önce görev listesini kontrol et.') }
+}
+
+function record(data: unknown): Record<string, unknown> {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new Error('Görev ayrıntısı yanıtı geçersiz.')
+  return data as Record<string, unknown>
+}
+
+function readChecklistItem(data: unknown, taskId: number, itemId?: number): ChecklistItem {
+  const value = record(data)
+  if (!validId(value.id) || (itemId !== undefined && value.id !== itemId) || value.task_id !== taskId ||
+      typeof value.content !== 'string' || !value.content.trim() || typeof value.is_completed !== 'boolean') {
+    throw new Error('Kontrol listesi yanıtı bu görevle eşleşmiyor.')
+  }
+  return { id: value.id, task_id: taskId, content: value.content, is_completed: value.is_completed }
+}
+
+function readSubtask(data: unknown, taskId: number): SubtaskSummary {
+  const value = record(data)
+  if (!validId(value.id) || value.id === taskId || typeof value.title !== 'string' || !value.title.trim() ||
+      typeof value.status !== 'string' || !value.status.trim() || typeof value.priority !== 'string' || !value.priority.trim() ||
+      !(value.assignee_id == null || validId(value.assignee_id)) ||
+      !(value.due_date == null || (typeof value.due_date === 'string' && isTaskDate(value.due_date)))) {
+    throw new Error('Alt görev yanıtı geçersiz.')
+  }
+  return {
+    id: value.id, title: value.title, status: value.status, priority: value.priority,
+    assignee_id: (value.assignee_id ?? null) as number | null,
+    due_date: (value.due_date ?? null) as string | null,
+  }
+}
+
+function readItems<T extends { id: number }>(data: unknown, reader: (item: unknown) => T): T[] {
+  if (data === undefined) return []
+  if (!Array.isArray(data)) throw new Error('Görev ayrıntısında liste bekleniyordu.')
+  const items = data.map(reader)
+  if (new Set(items.map((item) => item.id)).size !== items.length) throw new Error('Görev ayrıntısında yinelenen kayıt var.')
+  return items
+}
+
+export async function getTaskDetail(userId: number, projectId: number, taskId: number, signal?: AbortSignal): Promise<TaskDetail> {
+  checkId(projectId); checkId(taskId)
+  const data = record(await request(userId, `/api/tasks/${taskId}`, { signal }))
+  const task = readTask(data, projectId)
+  if (task.id !== taskId) throw new Error('Yanıt seçilen görevle eşleşmiyor.')
+  return {
+    ...task,
+    subtasks: readItems(data.subtasks, (item) => readSubtask(item, taskId)),
+    checklist_items: readItems(data.checklist_items, (item) => readChecklistItem(item, taskId)),
+  }
+}
+
+export async function addChecklistItem(userId: number, taskId: number, content: string): Promise<ChecklistItem> {
+  checkId(taskId)
+  if (!content.trim()) throw new Error('Kontrol listesi maddesini yaz.')
+  const data = await request(userId, `/api/tasks/${taskId}/checklist`, { body: { content: content.trim() }, detail: true })
+  try { return readChecklistItem(data, taskId) }
+  catch { throw new TaskResultUnknownError(true) }
+}
+
+export async function updateChecklistItem(userId: number, taskId: number, itemId: number, input: ChecklistItemUpdate): Promise<ChecklistItem> {
+  checkId(taskId); checkId(itemId)
+  const body: ChecklistItemUpdate = {}
+  if (input.content !== undefined) {
+    if (typeof input.content !== 'string' || !input.content.trim()) throw new Error('Kontrol listesi maddesini yaz.')
+    body.content = input.content.trim()
+  }
+  if (input.is_completed !== undefined) {
+    if (typeof input.is_completed !== 'boolean') throw new Error('Tamamlanma bilgisi geçersiz.')
+    body.is_completed = input.is_completed
+  }
+  if (!Object.keys(body).length) throw new Error('Güncellenecek madde bilgisi bulunmuyor.')
+  const data = await request(userId, `/api/checklist/${itemId}`, { method: 'PATCH', body, detail: true })
+  try {
+    const item = readChecklistItem(data, taskId, itemId)
+    if ((body.is_completed !== undefined && item.is_completed !== body.is_completed) ||
+        (body.content !== undefined && item.content !== body.content)) throw new Error('Madde güncellemesi doğrulanamadı.')
+    return item
+  }
+  catch { throw new TaskResultUnknownError(true) }
 }

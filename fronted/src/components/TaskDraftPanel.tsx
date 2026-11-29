@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { ProjectMember } from '../types/project'
 import type { TaskDraft, TaskFormErrors, TaskFormValues } from '../types/task'
@@ -14,20 +14,25 @@ type Props = {
   onBack: () => void
   onSave?: (draft: TaskDraft) => void
   isSaving?: boolean
+  saveDisabled?: boolean
   saveError?: string
   onClearSaveError?: () => void
   backLabel?: string
+  parentTask?: { id: number; title: string }
 }
 
 function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack,
-  onSave, isSaving = false, saveError = '', onClearSaveError,
-  backLabel = 'Proje Ayrıntılarına Dön' }: Props) {
+  onSave, isSaving = false, saveDisabled = false, saveError = '', onClearSaveError,
+  backLabel = 'Proje Ayrıntılarına Dön', parentTask }: Props) {
   const prefix = useId()
   const [values, setValues] = useState<TaskFormValues>(emptyTaskForm)
   const [errors, setErrors] = useState<TaskFormErrors>({})
   const [preview, setPreview] = useState<TaskDraft | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const canManage = members.some((member) => member.user_id === userId &&
     (member.role === 'owner' || member.role === 'researcher'))
+
+  useEffect(() => { heading.current?.focus() }, [preview])
 
   function update(field: keyof TaskFormValues, value: string) {
     setValues((current) => ({ ...current, [field]: value }))
@@ -82,8 +87,9 @@ function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack,
 
   return (
     <section className="task-draft" aria-labelledby={`${prefix}-heading`}>
-      <h2 id={`${prefix}-heading`}>{onSave ? 'Yeni Görev' : 'Görev Taslağı'}</h2>
+      <h2 id={`${prefix}-heading`} ref={heading} tabIndex={-1}>{parentTask ? 'Yeni Alt Görev' : onSave ? 'Yeni Görev' : 'Görev Taslağı'}</h2>
       <p><strong>Proje:</strong> {projectTitle}</p>
+      {parentTask && <p><strong>Ana görev:</strong> {parentTask.title}</p>}
       <p className="task-draft-note" role="status">
         {preview
           ? 'Önizleme: Bu görev henüz kaydedilmedi.'
@@ -121,8 +127,8 @@ function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack,
           )}
           <nav className="task-draft-actions" aria-label="Görev önizleme işlemleri">
             {onSave && (
-              <button type="button" disabled={isSaving || !assignee || preview.checklist.length > 0}
-                onClick={() => onSave(preview)}>{isSaving ? 'Kaydediliyor…' : 'Görevi Kaydet'}</button>
+              <button type="button" disabled={isSaving || saveDisabled || !assignee || preview.checklist.length > 0}
+                onClick={() => onSave(preview)}>{isSaving ? 'Kaydediliyor…' : parentTask ? 'Alt Görevi Kaydet' : 'Görevi Kaydet'}</button>
             )}
             <button type="button" disabled={isSaving} onClick={() => {
               setPreview(null); onClearSaveError?.()
@@ -183,7 +189,7 @@ function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack,
             <p className="task-draft-help" id={`${prefix}-checklist-help`}>Her satıra bir yapılacak iş yazabilirsin.</p>
             <textarea {...inputProps('checklist_text')} aria-describedby={`${prefix}-checklist-help`} rows={4} onChange={(event) => update('checklist_text', event.target.value)} />
           </div>}
-          <button type="submit" disabled={isSaving}>Görevi Önizle</button>
+          <button type="submit" disabled={isSaving}>{parentTask ? 'Alt Görevi Önizle' : 'Görevi Önizle'}</button>
         </form>
       )}
 
@@ -196,5 +202,5 @@ function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack,
 
 export default function TaskDraftPanel(props: Props) {
   // Aynı bileşen başka proje veya hesap için kullanılırsa önceki taslak taşınmaz.
-  return <TaskDraftEditor key={`${props.userId}:${props.projectId}`} {...props} />
+  return <TaskDraftEditor key={`${props.userId}:${props.projectId}:${props.parentTask?.id ?? 'root'}`} {...props} />
 }

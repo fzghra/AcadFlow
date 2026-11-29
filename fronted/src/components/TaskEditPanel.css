@@ -1,0 +1,13 @@
+.task-edit .task-edit-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; width: 100%; min-width: 0; margin: 1rem 0; padding: 0; }
+.task-edit .task-edit-form label { display: block; margin: 0 0 0.4rem; font-weight: 700; }
+.task-edit .task-edit-form input,
+.task-edit .task-edit-form select,
+.task-edit .task-edit-form textarea { box-sizing: border-box; width: 100%; min-width: 0; min-height: 0; margin: 0; padding: 0.65rem; border: 1px solid #b9c7df; border-radius: 0.65rem; font: inherit; }
+.task-edit .task-edit-form input,
+.task-edit .task-edit-form select { height: 2.75rem; }
+.task-edit .task-edit-form textarea { min-height: 6rem; resize: vertical; }
+.task-edit .task-edit-form :is(input,select,textarea):focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
+.task-edit .task-edit-form [aria-invalid='true'] { border-color: #b42318; }
+.task-edit .task-edit-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.task-edit .task-edit-form button:disabled { opacity: 0.6; cursor: not-allowed; }
+@media(max-width:640px) { .task-edit .task-edit-columns { grid-template-columns: minmax(0, 1fr); } }

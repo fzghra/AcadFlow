@@ -2,6 +2,16 @@ export const taskPriorities = ['low', 'medium', 'high', 'critical'] as const
 export const taskStatuses = ['todo', 'in_progress', 'in_review', 'revision_requested', 'approved'] as const
 
 export type TaskPriority = typeof taskPriorities[number]
+export type TaskStatus = typeof taskStatuses[number]
+
+export type TaskUpdateInput = {
+  title?: string
+  description?: string | null
+  expected_output?: string | null
+  priority?: TaskPriority
+  due_date?: string | null
+  assignee_id?: number | null
+}
 
 // Kontrol listesi ayrı bir uçtan kaydedilir; görev oluşturma gövdesine dahil edilmez.
 export type TaskDraft = {

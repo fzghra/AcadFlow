@@ -1,5 +1,5 @@
-import type { ChecklistItem, ChecklistItemUpdate, SubtaskSummary, Task, TaskComment, TaskCreateInput, TaskDependency, TaskDetail, TaskFilters } from '../types/task'
-import { taskPriorities } from '../types/task'
+import type { ChecklistItem, ChecklistItemUpdate, SubtaskSummary, Task, TaskComment, TaskCreateInput, TaskDependency, TaskDetail, TaskFilters, TaskStatus, TaskUpdateInput } from '../types/task'
+import { taskPriorities, taskStatuses } from '../types/task'
 import { isTaskDate } from '../utils/taskDraft'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '')
@@ -46,9 +46,9 @@ function errorMessage(data: unknown, status: number): string {
 }
 
 type RequestOptions = {
-  body?: TaskCreateInput | ChecklistItemUpdate | { depends_on_task_id: number }
+  body?: TaskCreateInput | ChecklistItemUpdate | TaskUpdateInput | { depends_on_task_id: number } | { status: TaskStatus }
   signal?: AbortSignal
-  method?: 'GET' | 'POST' | 'PATCH'
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT'
   detail?: boolean
 }
 
@@ -228,6 +228,60 @@ export async function getTaskDetail(userId: number, projectId: number, taskId: n
     comments: readItems(data.comments, (item) => readComment(item, taskId)),
     dependencies,
   }
+}
+
+async function writeTask(userId: number, projectId: number, taskId: number, path: string, options: RequestOptions): Promise<Task> {
+  checkId(projectId); checkId(taskId)
+  let data: unknown
+  try { data = await request(userId, path, { ...options, detail: true }) }
+  catch (cause) {
+    if ((cause instanceof TaskApiError && (cause.status >= 500 || cause.status === 408)) ||
+        (cause instanceof Error && cause.name === 'AbortError')) throw new TaskResultUnknownError(true)
+    throw cause
+  }
+  try {
+    const task = readTask(data, projectId)
+    if (task.id !== taskId) throw new Error('Görev güncellemesi doğrulanamadı.')
+    return task
+  } catch { throw new TaskResultUnknownError(true) }
+}
+
+export async function updateTask(userId: number, projectId: number, taskId: number, input: TaskUpdateInput): Promise<Task> {
+  const body: TaskUpdateInput = {}
+  if (input.title !== undefined) {
+    if (typeof input.title !== 'string' || !input.title.trim()) throw new Error('Görev başlığını gir.')
+    body.title = input.title.trim()
+  }
+  for (const field of ['description', 'expected_output'] as const) {
+    const value = input[field]
+    if (value !== undefined) {
+      if (value !== null && typeof value !== 'string') throw new Error('Görev metni geçersiz.')
+      body[field] = value === null ? null : value.trim()
+    }
+  }
+  if (input.priority !== undefined) {
+    if (!taskPriorities.some((value) => value === input.priority)) throw new Error('Geçerli bir öncelik seç.')
+    body.priority = input.priority
+  }
+  if (input.due_date !== undefined) {
+    if (input.due_date !== null && (typeof input.due_date !== 'string' || !isTaskDate(input.due_date))) throw new Error('Geçerli bir son tarih gir.')
+    body.due_date = input.due_date
+  }
+  if (input.assignee_id !== undefined) {
+    if (input.assignee_id !== null) checkId(input.assignee_id)
+    body.assignee_id = input.assignee_id
+  }
+  if (!Object.keys(body).length) throw new Error('Kaydedilecek bir değişiklik bulunmuyor.')
+  const task = await writeTask(userId, projectId, taskId, `/api/tasks/${taskId}`, { method: 'PUT', body })
+  if (Object.entries(body).some(([field, value]) => task[field as keyof Task] !== value)) throw new TaskResultUnknownError(true)
+  return task
+}
+
+export async function transitionTaskStatus(userId: number, projectId: number, taskId: number, status: TaskStatus): Promise<Task> {
+  if (!taskStatuses.some((value) => value === status)) throw new Error('Geçerli bir görev durumu seç.')
+  const task = await writeTask(userId, projectId, taskId, `/api/tasks/${taskId}/status`, { method: 'PATCH', body: { status } })
+  if (task.status !== status) throw new TaskResultUnknownError(true)
+  return task
 }
 
 export async function addTaskDependency(userId: number, taskId: number, dependsOnTaskId: number): Promise<TaskDependency> {

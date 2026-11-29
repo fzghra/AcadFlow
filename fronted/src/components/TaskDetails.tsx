@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { addChecklistItem, addTaskComment, addTaskDependency, createTask, getTaskDetail, listTasks, TaskApiError, TaskResultUnknownError, updateChecklistItem } from '../services/taskService'
+import { addChecklistItem, addTaskComment, addTaskDependency, createTask, getTaskDetail, listTasks, TaskApiError, TaskResultUnknownError, transitionTaskStatus, updateChecklistItem, updateTask } from '../services/taskService'
 import type { ProjectMember } from '../types/project'
-import type { ChecklistItem, Task, TaskDetail, TaskDraft } from '../types/task'
+import type { ChecklistItem, Task, TaskDetail, TaskDraft, TaskUpdateInput } from '../types/task'
 import { taskPriorities } from '../types/task'
 import { priorityNames, statusNames } from '../utils/taskDraft'
 import TaskDraftPanel from './TaskDraftPanel'
+import TaskEditPanel from './TaskEditPanel'
+import { nextTaskStatuses, requiresApprovedDependencies } from '../utils/taskWorkflow'
 import './TaskDetails.css'
 
 type Props = {
@@ -19,7 +21,7 @@ type Props = {
   onOpenTask: (id: number) => void
   onBusyChange: (busy: boolean) => void
 }
-type Operation = 'subtask' | 'add' | 'toggle' | 'edit' | 'comment' | 'dependency'
+type Operation = 'subtask' | 'add' | 'toggle' | 'edit' | 'comment' | 'dependency' | 'task-update' | 'status'
 const statusName = (value: string) => Object.hasOwn(statusNames, value) ? statusNames[value]! : value
 const priorityName = (value: string) => {
   const priority = taskPriorities.find((item) => item === value)
@@ -38,6 +40,7 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
   const editInput = useRef<HTMLInputElement>(null)
   const commentInput = useRef<HTMLTextAreaElement>(null)
   const dependencyInput = useRef<HTMLSelectElement>(null)
+  const statusInput = useRef<HTMLSelectElement>(null)
   const mounted = useRef(false)
   const inFlight = useRef(false)
   const [task, setTask] = useState<TaskDetail | null>(null)
@@ -67,6 +70,10 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
   const [dependencyError, setDependencyError] = useState('')
   const [dependencySaveError, setDependencySaveError] = useState('')
   const [unconfirmedDependency, setUnconfirmedDependency] = useState(false)
+  const [showTaskEditor, setShowTaskEditor] = useState(false)
+  const [unconfirmedTaskUpdate, setUnconfirmedTaskUpdate] = useState(false)
+  const [statusValue, setStatusValue] = useState('')
+  const [statusError, setStatusError] = useState('')
   const membership = members.find((member) => member.user_id === userId)
   const canEdit = membership?.role === 'owner' || membership?.role === 'researcher'
   const busy = operation !== null
@@ -77,6 +84,9 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
   const canLink = canWrite && showDependencyForm && !candidateLoading && !candidateError && !unconfirmedDependency
   const availableDependencies = candidates.filter((candidate) => candidate.id !== taskId &&
     !task?.dependencies.some((dependency) => dependency.depends_on_task_id === candidate.id))
+  const statusChoices = nextTaskStatuses(task?.status ?? '', membership?.role)
+  const blockingDependencies = task?.dependencies.filter((dependency) => dependency.depends_on_task_status !== 'approved') ?? []
+  const statusBlocked = requiresApprovedDependencies(statusValue) && blockingDependencies.length > 0
 
   useEffect(() => {
     mounted.current = true
@@ -93,6 +103,7 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
       .then((value) => {
         if (!active) return
         setTask(value); setNeedsReload(false); setError(''); setCommentSaveError(''); setDependencySaveError('')
+        setStatusValue(''); setStatusError('')
       })
       .catch((cause: unknown) => {
         if (!active) return
@@ -125,6 +136,7 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
     setOperation(kind); setError(''); setNotice(''); onBusyChange(true)
     if (kind === 'comment') setCommentSaveError('')
     if (kind === 'dependency') setDependencySaveError('')
+    if (kind === 'status') setStatusError('')
     try {
       const result = await action()
       if (mounted.current) confirmed(result)
@@ -137,9 +149,11 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
         if (kind === 'subtask') setUnconfirmedSubtask(true)
         if (kind === 'comment') setUnconfirmedComment(true)
         if (kind === 'dependency') setUnconfirmedDependency(true)
+        if (kind === 'task-update') setUnconfirmedTaskUpdate(true)
       }
       if (kind === 'comment') setCommentSaveError(message)
       else if (kind === 'dependency') setDependencySaveError(message)
+      else if (kind === 'status') setStatusError(message)
       else setError(message)
     } finally {
       inFlight.current = false
@@ -216,6 +230,29 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
     })
   }
 
+  function saveTaskUpdate(input: TaskUpdateInput) {
+    if (!task || !canWrite || unconfirmedTaskUpdate) return
+    if (input.assignee_id != null && !members.some((member) => member.user_id === input.assignee_id)) {
+      setError('Yeni sorumlu bu projenin üyesi olmalı.'); return
+    }
+    void mutate('task-update', () => updateTask(userId, projectId, taskId, input), (saved) => {
+      setTask((current) => current ? { ...current, ...saved } : current)
+      setShowTaskEditor(false); setNotice('Görev bilgileri güncellendi.'); heading.current?.focus()
+    })
+  }
+
+  function saveStatus(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!canWrite) return
+    const nextStatus = statusChoices.find((status) => status === statusValue)
+    if (!nextStatus) { setStatusError('Geçerli bir yeni durum seç.'); statusInput.current?.focus(); return }
+    if (statusBlocked) { setStatusError('Bağlı görevler onaylanmadan bu duruma geçilemez.'); return }
+    void mutate('status', () => transitionTaskStatus(userId, projectId, taskId, nextStatus), (saved) => {
+      setTask((current) => current ? { ...current, ...saved } : current)
+      setStatusValue(''); setStatusError(''); setNotice(`Görev durumu “${statusName(saved.status)}” olarak güncellendi.`)
+    })
+  }
+
   const completed = task?.checklist_items.filter((item) => item.is_completed).length ?? 0
   const total = task?.checklist_items.length ?? 0
   const assignee = task ? members.find((member) => member.user_id === task.assignee_id) : undefined
@@ -236,8 +273,16 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
     {notice && <p className="form-message" role="status">{notice}</p>}
     {loading && <p role="status">Görev ayrıntısı yükleniyor…</p>}
     {loadError && <p className="form-message form-error" role="alert">{loadError}</p>}
-    {error && !showSubtaskForm && <p className="form-message form-error" role="alert">{error}</p>}
-    {task && (showSubtaskForm && canEdit ? (
+    {error && !(showSubtaskForm && canEdit) && !(showTaskEditor && canEdit) && <p className="form-message form-error" role="alert">{error}</p>}
+    {task && (showTaskEditor && canEdit ? (
+      <TaskEditPanel userId={userId} task={task} members={members} isSaving={busy}
+        saveDisabled={!canWrite || unconfirmedTaskUpdate} onSave={saveTaskUpdate}
+        saveError={error || (unconfirmedTaskUpdate ? 'Son güncellemenin sonucu belirsiz. Bilgileri yeniledikten sonra Görev Ayrıntısına Dön ile güncel kaydı kontrol et.' : '')}
+        onClearError={() => { if (!needsReload && !unconfirmedTaskUpdate) setError('') }}
+        onBack={() => {
+          if (!inFlight.current) { setShowTaskEditor(false); setUnconfirmedTaskUpdate(false); if (!needsReload) setError(''); heading.current?.focus() }
+        }} />
+    ) : showSubtaskForm && canEdit ? (
       <TaskDraftPanel userId={userId} projectId={projectId} projectTitle={projectTitle} members={members}
         parentTask={{ id: task.id, title: task.title }} onSave={(draft) => { void saveSubtask(draft) }}
         isSaving={busy} saveDisabled={!canWrite || unconfirmedSubtask}
@@ -257,9 +302,30 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
         </dl>
         {task.description && <p><strong>Açıklama:</strong> {task.description}</p>}
         {task.expected_output && <p><strong>Beklenen çıktı:</strong> {task.expected_output}</p>}
+        {canEdit && <button type="button" disabled={!canWrite} onClick={() => {
+          setShowTaskEditor(true); setUnconfirmedTaskUpdate(false); setError(''); setNotice('')
+        }}>Görev Bilgilerini Düzenle</button>}
         {task.parent_task_id !== null && <button type="button" disabled={busy || loading}
           onClick={() => onOpenTask(task.parent_task_id!)}>Ana Görevi Aç</button>}
       </article>
+
+      <section className="task-detail-section" aria-labelledby={`${prefix}-status-heading`}>
+        <h3 id={`${prefix}-status-heading`}>Görev Durumu</h3>
+        <p>Mevcut durum: <strong>{statusName(task.status)}</strong></p>
+        {canEdit && (statusChoices.length ? <form className="task-dependency-form task-status-form" onSubmit={saveStatus} noValidate>
+          <label htmlFor={`${prefix}-status`}>Yeni durum</label>
+          <select id={`${prefix}-status`} ref={statusInput} name="task_status" value={statusValue} disabled={!canWrite}
+            aria-invalid={Boolean(statusError)} aria-describedby={statusError ? `${prefix}-status-error` : statusBlocked ? `${prefix}-status-blocked` : undefined}
+            onChange={(event) => { setStatusValue(event.target.value); setStatusError('') }}>
+            <option value="">Durum seç</option>
+            {statusChoices.map((status) => <option key={status} value={status}>{statusName(status)}</option>)}
+          </select>
+          {statusBlocked && <p id={`${prefix}-status-blocked`} className="task-status-blocked" role="status">Önce onaylanması gereken görevler: {blockingDependencies.map((item) => item.depends_on_task_title).join(', ')}.
+            Bağlı görevler onaylandığında Görev Bilgilerini Yenile düğmesine bas.</p>}
+          {statusError && <p id={`${prefix}-status-error`} className="form-error" role="alert">{statusError}</p>}
+          <button type="submit" disabled={!canWrite || statusBlocked}>{operation === 'status' ? 'Güncelleniyor…' : 'Durumu Güncelle'}</button>
+        </form> : <p>Bu durumda kullanabileceğin bir durum geçişi bulunmuyor.</p>)}
+      </section>
 
       <section className="task-detail-section" aria-labelledby={`${prefix}-subtasks`}>
         <h3 id={`${prefix}-subtasks`}>Alt Görevler ({task.subtasks.length})</h3>
@@ -404,7 +470,7 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
         </form>
       </section>
     </>)}
-    {!showSubtaskForm && <nav className="projects-nav" aria-label="Görev ayrıntısından dönüş">
+    {!(showSubtaskForm && canEdit) && !(showTaskEditor && canEdit) && <nav className="projects-nav" aria-label="Görev ayrıntısından dönüş">
       <button type="button" disabled={busy} onClick={onBack}>{backLabel}</button>
     </nav>}
   </section>

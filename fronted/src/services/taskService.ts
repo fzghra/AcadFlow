@@ -1,4 +1,4 @@
-import type { ChecklistItem, ChecklistItemUpdate, SubtaskSummary, Task, TaskComment, TaskCreateInput, TaskDetail, TaskFilters } from '../types/task'
+import type { ChecklistItem, ChecklistItemUpdate, SubtaskSummary, Task, TaskComment, TaskCreateInput, TaskDependency, TaskDetail, TaskFilters } from '../types/task'
 import { taskPriorities } from '../types/task'
 import { isTaskDate } from '../utils/taskDraft'
 
@@ -46,7 +46,7 @@ function errorMessage(data: unknown, status: number): string {
 }
 
 type RequestOptions = {
-  body?: TaskCreateInput | ChecklistItemUpdate
+  body?: TaskCreateInput | ChecklistItemUpdate | { depends_on_task_id: number }
   signal?: AbortSignal
   method?: 'GET' | 'POST' | 'PATCH'
   detail?: boolean
@@ -193,6 +193,17 @@ function readComment(data: unknown, taskId: number): TaskComment {
   }
 }
 
+function readDependency(data: unknown, taskId: number): TaskDependency {
+  const value = record(data)
+  if (!validId(value.id) || value.task_id !== taskId || !validId(value.depends_on_task_id) || value.depends_on_task_id === taskId ||
+      typeof value.depends_on_task_title !== 'string' || !value.depends_on_task_title.trim() ||
+      typeof value.depends_on_task_status !== 'string' || !value.depends_on_task_status.trim()) {
+    throw new Error('Bağımlılık yanıtı bu görevle veya beklenen alanlarla eşleşmiyor.')
+  }
+  return { id: value.id, task_id: taskId, depends_on_task_id: value.depends_on_task_id,
+    depends_on_task_title: value.depends_on_task_title, depends_on_task_status: value.depends_on_task_status }
+}
+
 function readItems<T extends { id: number }>(data: unknown, reader: (item: unknown) => T): T[] {
   if (data === undefined) return []
   if (!Array.isArray(data)) throw new Error('Görev ayrıntısında liste bekleniyordu.')
@@ -206,12 +217,37 @@ export async function getTaskDetail(userId: number, projectId: number, taskId: n
   const data = record(await request(userId, `/api/tasks/${taskId}`, { signal }))
   const task = readTask(data, projectId)
   if (task.id !== taskId) throw new Error('Yanıt seçilen görevle eşleşmiyor.')
+  const dependencies = readItems(data.dependencies, (item) => readDependency(item, taskId))
+  if (new Set(dependencies.map((item) => item.depends_on_task_id)).size !== dependencies.length) {
+    throw new Error('Görev ayrıntısında yinelenen bağımlılık var.')
+  }
   return {
     ...task,
     subtasks: readItems(data.subtasks, (item) => readSubtask(item, taskId)),
     checklist_items: readItems(data.checklist_items, (item) => readChecklistItem(item, taskId)),
     comments: readItems(data.comments, (item) => readComment(item, taskId)),
+    dependencies,
   }
+}
+
+export async function addTaskDependency(userId: number, taskId: number, dependsOnTaskId: number): Promise<TaskDependency> {
+  checkId(taskId); checkId(dependsOnTaskId)
+  if (taskId === dependsOnTaskId) throw new Error('Bir görev kendisine bağlanamaz.')
+  let data: unknown
+  try {
+    data = await request(userId, `/api/tasks/${taskId}/dependencies`, {
+      body: { depends_on_task_id: dependsOnTaskId }, detail: true,
+    })
+  } catch (cause) {
+    if ((cause instanceof TaskApiError && (cause.status >= 500 || cause.status === 408)) ||
+        (cause instanceof Error && cause.name === 'AbortError')) throw new TaskResultUnknownError(true)
+    throw cause
+  }
+  try {
+    const dependency = readDependency(data, taskId)
+    if (dependency.depends_on_task_id !== dependsOnTaskId) throw new Error('Bağlanan görev doğrulanamadı.')
+    return dependency
+  } catch { throw new TaskResultUnknownError(true) }
 }
 
 export async function addTaskComment(userId: number, taskId: number, content: string): Promise<TaskComment> {

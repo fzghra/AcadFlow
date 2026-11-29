@@ -80,8 +80,17 @@ export type TaskComment = {
   created_at: string
 }
 
+export type TaskDependency = {
+  id: number
+  task_id: number
+  depends_on_task_id: number
+  depends_on_task_title: string
+  depends_on_task_status: string
+}
+
 export type TaskDetail = Task & {
   subtasks: SubtaskSummary[]
   checklist_items: ChecklistItem[]
   comments: TaskComment[]
+  dependencies: TaskDependency[]
 }

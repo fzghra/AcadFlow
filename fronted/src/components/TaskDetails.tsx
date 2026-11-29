@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { addChecklistItem, addTaskComment, createTask, getTaskDetail, TaskApiError, TaskResultUnknownError, updateChecklistItem } from '../services/taskService'
+import { addChecklistItem, addTaskComment, addTaskDependency, createTask, getTaskDetail, listTasks, TaskApiError, TaskResultUnknownError, updateChecklistItem } from '../services/taskService'
 import type { ProjectMember } from '../types/project'
-import type { ChecklistItem, TaskDetail, TaskDraft } from '../types/task'
+import type { ChecklistItem, Task, TaskDetail, TaskDraft } from '../types/task'
 import { taskPriorities } from '../types/task'
 import { priorityNames, statusNames } from '../utils/taskDraft'
 import TaskDraftPanel from './TaskDraftPanel'
@@ -19,7 +19,7 @@ type Props = {
   onOpenTask: (id: number) => void
   onBusyChange: (busy: boolean) => void
 }
-type Operation = 'subtask' | 'add' | 'toggle' | 'edit' | 'comment'
+type Operation = 'subtask' | 'add' | 'toggle' | 'edit' | 'comment' | 'dependency'
 const statusName = (value: string) => Object.hasOwn(statusNames, value) ? statusNames[value]! : value
 const priorityName = (value: string) => {
   const priority = taskPriorities.find((item) => item === value)
@@ -37,6 +37,7 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
   const addInput = useRef<HTMLInputElement>(null)
   const editInput = useRef<HTMLInputElement>(null)
   const commentInput = useRef<HTMLTextAreaElement>(null)
+  const dependencyInput = useRef<HTMLSelectElement>(null)
   const mounted = useRef(false)
   const inFlight = useRef(false)
   const [task, setTask] = useState<TaskDetail | null>(null)
@@ -57,6 +58,15 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
   const [commentError, setCommentError] = useState('')
   const [commentSaveError, setCommentSaveError] = useState('')
   const [unconfirmedComment, setUnconfirmedComment] = useState(false)
+  const [showDependencyForm, setShowDependencyForm] = useState(false)
+  const [candidates, setCandidates] = useState<Task[]>([])
+  const [candidateLoading, setCandidateLoading] = useState(false)
+  const [candidateError, setCandidateError] = useState('')
+  const [candidateReload, setCandidateReload] = useState(0)
+  const [dependencyId, setDependencyId] = useState('')
+  const [dependencyError, setDependencyError] = useState('')
+  const [dependencySaveError, setDependencySaveError] = useState('')
+  const [unconfirmedDependency, setUnconfirmedDependency] = useState(false)
   const membership = members.find((member) => member.user_id === userId)
   const canEdit = membership?.role === 'owner' || membership?.role === 'researcher'
   const busy = operation !== null
@@ -64,6 +74,9 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
   const canWrite = canEdit && ready
   // Yorum adresi tüm proje üyelerine açık; görev düzenleme yetkisi ayrı kalır.
   const canComment = Boolean(membership) && ready && !unconfirmedComment
+  const canLink = canWrite && showDependencyForm && !candidateLoading && !candidateError && !unconfirmedDependency
+  const availableDependencies = candidates.filter((candidate) => candidate.id !== taskId &&
+    !task?.dependencies.some((dependency) => dependency.depends_on_task_id === candidate.id))
 
   useEffect(() => {
     mounted.current = true
@@ -79,7 +92,7 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
     getTaskDetail(userId, projectId, taskId, controller.signal)
       .then((value) => {
         if (!active) return
-        setTask(value); setNeedsReload(false); setError(''); setCommentSaveError('')
+        setTask(value); setNeedsReload(false); setError(''); setCommentSaveError(''); setDependencySaveError('')
       })
       .catch((cause: unknown) => {
         if (!active) return
@@ -90,11 +103,28 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
     return () => { active = false; controller.abort() }
   }, [userId, projectId, taskId, membership, reload])
 
+  useEffect(() => {
+    if (!showDependencyForm || !canEdit) return
+    const controller = new AbortController()
+    let active = true
+    setCandidateLoading(true); setCandidateError('')
+    listTasks(userId, projectId, {}, controller.signal)
+      .then((tasks) => { if (active) setCandidates([...new Map(tasks.map((item) => [item.id, item])).values()]) })
+      .catch((cause: unknown) => {
+        if (!active) return
+        setCandidates([])
+        setCandidateError(cause instanceof Error ? cause.message : 'Görev seçenekleri yüklenemedi.')
+      })
+      .finally(() => { if (active) setCandidateLoading(false) })
+    return () => { active = false; controller.abort() }
+  }, [userId, projectId, canEdit, showDependencyForm, candidateReload, reload])
+
   async function mutate<T,>(kind: Operation, action: () => Promise<T>, confirmed: (result: T) => void) {
-    if (inFlight.current || !(kind === 'comment' ? canComment : canWrite)) return
+    if (inFlight.current || !(kind === 'comment' ? canComment : kind === 'dependency' ? canLink : canWrite)) return
     inFlight.current = true
     setOperation(kind); setError(''); setNotice(''); onBusyChange(true)
     if (kind === 'comment') setCommentSaveError('')
+    if (kind === 'dependency') setDependencySaveError('')
     try {
       const result = await action()
       if (mounted.current) confirmed(result)
@@ -106,8 +136,10 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
         setNeedsReload(true)
         if (kind === 'subtask') setUnconfirmedSubtask(true)
         if (kind === 'comment') setUnconfirmedComment(true)
+        if (kind === 'dependency') setUnconfirmedDependency(true)
       }
       if (kind === 'comment') setCommentSaveError(message)
+      else if (kind === 'dependency') setDependencySaveError(message)
       else setError(message)
     } finally {
       inFlight.current = false
@@ -167,6 +199,20 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
       } : current)
       setCommentContent(''); setCommentError(''); setCommentSaveError(''); setNotice('Yorum eklendi.')
       commentInput.current?.focus()
+    })
+  }
+
+  function saveDependency(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!canLink) return
+    const selected = availableDependencies.find((candidate) => String(candidate.id) === dependencyId)
+    if (!selected) { setDependencyError('Önce bağlı olunacak görevi seç.'); dependencyInput.current?.focus(); return }
+    void mutate('dependency', () => addTaskDependency(userId, taskId, selected.id), (saved) => {
+      setTask((current) => current ? {
+        ...current, dependencies: [...current.dependencies.filter((item) => item.depends_on_task_id !== saved.depends_on_task_id), saved],
+      } : current)
+      setDependencyId(''); setDependencyError(''); setDependencySaveError(''); setShowDependencyForm(false)
+      setNotice(`“${saved.depends_on_task_title}” görevi bağımlılık olarak eklendi.`)
     })
   }
 
@@ -270,6 +316,57 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
           <button type="submit" disabled={!canWrite}>{operation === 'add' ? 'Ekleniyor…' : 'Madde Ekle'}</button>
         </form>}
         {operation === 'toggle' && <p role="status">Madde güncelleniyor…</p>}
+      </section>
+
+      <section className="task-detail-section" aria-labelledby={`${prefix}-dependencies`}>
+        <h3 id={`${prefix}-dependencies`}>Bağımlılıklar ({task.dependencies.length})</h3>
+        <p>Bu görevin bağlı olduğu görevleri ve onay durumlarını buradan takip edebilirsin.</p>
+        {task.dependencies.length === 0 ? <p>Henüz bağımlılık bulunmuyor.</p> : <ul className="task-subtasks task-dependencies">
+          {task.dependencies.map((dependency) => <li key={dependency.id}>
+            <div><strong>{dependency.depends_on_task_title}</strong><p>Durum: {statusName(dependency.depends_on_task_status)}</p></div>
+            <button type="button" disabled={busy || loading}
+              aria-label={`“${dependency.depends_on_task_title}” bağlı görevinin ayrıntısını aç`}
+              onClick={() => onOpenTask(dependency.depends_on_task_id)}>Görevi Aç</button>
+          </li>)}
+        </ul>}
+        {canEdit && (!showDependencyForm ? <button type="button" disabled={!canWrite}
+          onClick={() => { setCandidateLoading(true); setShowDependencyForm(true); setDependencyError(''); setDependencySaveError('') }}>Bağımlılık Ekle</button>
+          : <form className="task-dependency-form" onSubmit={saveDependency} noValidate>
+            <label htmlFor={`${prefix}-dependency`}>Önce tamamlanacak görev</label>
+            {candidateLoading && <p role="status">Görev seçenekleri yükleniyor…</p>}
+            {candidateError && <p className="form-error" role="alert">{candidateError}</p>}
+            <select id={`${prefix}-dependency`} ref={dependencyInput} name="depends_on_task_id" value={dependencyId}
+              disabled={!canLink} aria-invalid={Boolean(dependencyError)}
+              aria-describedby={dependencyError ? `${prefix}-dependency-error` : `${prefix}-dependency-help`}
+              onChange={(event) => { setDependencyId(event.target.value); setDependencyError(''); setDependencySaveError('') }}>
+              <option value="">Görev seç</option>
+              {availableDependencies.map((candidate) => <option key={candidate.id} value={candidate.id}>
+                {candidate.title} — {statusName(candidate.status)}
+              </option>)}
+            </select>
+            <p id={`${prefix}-dependency-help`}>Aynı projenin görevleri listelenir. Döngü oluşturan bağlantılar kabul edilmez.</p>
+            {!candidateLoading && !candidateError && availableDependencies.length === 0 && <p>Bağlanabilecek başka görev bulunmuyor.</p>}
+            {dependencyError && <p id={`${prefix}-dependency-error`} className="form-error" role="alert">{dependencyError}</p>}
+            {dependencySaveError && <p className="form-message form-error" role="alert">{dependencySaveError}</p>}
+            {unconfirmedDependency && <p className="form-message" role="status">{needsReload || loadError
+              ? 'Son bağlantının sonucu doğrulanamadı. Görev Bilgilerini Yenile ile bağımlılıkları kontrol et.'
+              : 'Bağımlılıklar yeniden yüklendi. Son bağlantıyı kontrol ettikten sonra Yeni Bağımlılık Seç ile devam edebilirsin.'}</p>}
+            <div className="task-detail-toolbar">
+              <button type="submit" disabled={!canLink || availableDependencies.length === 0}>
+                {operation === 'dependency' ? 'Kaydediliyor…' : 'Bağımlılığı Kaydet'}</button>
+              <button type="button" disabled={busy || candidateLoading} onClick={() => {
+                setCandidateLoading(true); setCandidateReload((value) => value + 1)
+              }}>Görev Seçeneklerini Yenile</button>
+              <button type="button" disabled={busy} onClick={() => {
+                setShowDependencyForm(false); if (!unconfirmedDependency) setDependencyId('')
+              }}>Vazgeç</button>
+              {unconfirmedDependency && <button type="button" disabled={!ready || candidateLoading || Boolean(candidateError)}
+                onClick={() => {
+                  setUnconfirmedDependency(false); setDependencyId(''); setDependencyError(''); setDependencySaveError('')
+                  requestAnimationFrame(() => dependencyInput.current?.focus())
+                }}>Yeni Bağımlılık Seç</button>}
+            </div>
+          </form>)}
       </section>
 
       <section className="task-detail-section" aria-labelledby={`${prefix}-comments`}>

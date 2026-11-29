@@ -6,7 +6,15 @@ export const priorityNames: Record<TaskPriority, string> = {
   low: 'Düşük',
   medium: 'Orta',
   high: 'Yüksek',
-  urgent: 'Acil',
+  critical: 'Kritik',
+}
+
+export const statusNames: Record<string, string> = {
+  todo: 'Yapılacak',
+  in_progress: 'Devam Ediyor',
+  in_review: 'İnceleme Bekliyor',
+  revision_requested: 'Revizyon İstendi',
+  approved: 'Onaylandı',
 }
 
 export function emptyTaskForm(): TaskFormValues {
@@ -20,7 +28,7 @@ function isPriority(value: string): value is TaskPriority {
   return taskPriorities.some((priority) => priority === value)
 }
 
-function isValidDate(value: string): boolean {
+export function isTaskDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number(value.slice(0, 4)) < 1) return false
   const date = new Date(`${value}T00:00:00Z`)
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
@@ -43,7 +51,7 @@ export function prepareTaskDraft(
     errors.assignee_id = 'Bu projenin üyelerinden bir sorumlu seç.'
   }
   if (!isPriority(values.priority)) errors.priority = 'Geçerli bir öncelik seç.'
-  if (!isValidDate(values.due_date)) errors.due_date = 'Geçerli bir son tarih gir.'
+  if (!isTaskDate(values.due_date)) errors.due_date = 'Geçerli bir son tarih gir.'
   if (!values.expected_output.trim()) errors.expected_output = 'Beklenen çıktıyı açıkla.'
   if (!Number.isSafeInteger(projectId) || projectId < 1) {
     errors.title = 'Proje bilgisi geçersiz. Projeyi yeniden aç.'

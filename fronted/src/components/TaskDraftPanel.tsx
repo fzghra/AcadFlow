@@ -12,23 +12,32 @@ type Props = {
   projectTitle: string
   members: ProjectMember[]
   onBack: () => void
+  onSave?: (draft: TaskDraft) => void
+  isSaving?: boolean
+  saveError?: string
+  onClearSaveError?: () => void
+  backLabel?: string
 }
 
-function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack }: Props) {
+function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack,
+  onSave, isSaving = false, saveError = '', onClearSaveError,
+  backLabel = 'Proje Ayrıntılarına Dön' }: Props) {
   const prefix = useId()
   const [values, setValues] = useState<TaskFormValues>(emptyTaskForm)
   const [errors, setErrors] = useState<TaskFormErrors>({})
   const [preview, setPreview] = useState<TaskDraft | null>(null)
-  const canManage = members.some((member) => member.user_id === userId && member.role === 'owner')
+  const canManage = members.some((member) => member.user_id === userId &&
+    (member.role === 'owner' || member.role === 'researcher'))
 
   function update(field: keyof TaskFormValues, value: string) {
     setValues((current) => ({ ...current, [field]: value }))
     setErrors((current) => ({ ...current, [field]: undefined }))
+    onClearSaveError?.()
   }
 
   function showPreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!canManage) return
+    if (!canManage || isSaving) return
     const result = prepareTaskDraft(values, projectId, members)
     if (!result.ok) {
       setErrors(result.errors)
@@ -54,6 +63,7 @@ function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack }: P
       id: `${prefix}-${field}`,
       name: field,
       value: values[field],
+      disabled: isSaving,
       'aria-invalid': Boolean(errors[field]),
       'aria-describedby': errors[field] ? `${prefix}-${field}-error` : undefined,
     }
@@ -62,8 +72,8 @@ function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack }: P
   if (!canManage) {
     return (
       <section aria-label="Görev taslağı">
-        <p className="form-message form-error" role="alert">Görev atama formunu yalnızca proje sahibi açabilir.</p>
-        <button type="button" onClick={onBack}>Proje Ayrıntılarına Dön</button>
+        <p className="form-message form-error" role="alert">Görev oluşturmak için proje sahibi veya araştırmacı olmalısın.</p>
+        <button type="button" disabled={isSaving} onClick={onBack}>{backLabel}</button>
       </section>
     )
   }
@@ -72,7 +82,7 @@ function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack }: P
 
   return (
     <section className="task-draft" aria-labelledby={`${prefix}-heading`}>
-      <h2 id={`${prefix}-heading`}>Görev Taslağı</h2>
+      <h2 id={`${prefix}-heading`}>{onSave ? 'Yeni Görev' : 'Görev Taslağı'}</h2>
       <p><strong>Proje:</strong> {projectTitle}</p>
       <p className="task-draft-note" role="status">
         {preview
@@ -93,7 +103,7 @@ function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack }: P
             )}
             <p><strong>Öncelik:</strong> {priorityNames[preview.priority]}</p>
             <p><strong>Son tarih:</strong> {preview.due_date.split('-').reverse().join('.')}</p>
-            <p><strong>Başlangıç durumu:</strong> Atandı</p>
+            <p><strong>Başlangıç durumu:</strong> {onSave ? 'Yapılacak' : 'Atandı'}</p>
             {preview.description && <p><strong>Açıklama:</strong> {preview.description}</p>}
             <p><strong>Beklenen çıktı:</strong> {preview.expected_output}</p>
             {preview.checklist.length > 0 && (
@@ -103,12 +113,25 @@ function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack }: P
               </section>
             )}
           </article>
+          {saveError && <p className="form-message form-error" role="alert">{saveError}</p>}
+          {onSave && preview.checklist.length > 0 && (
+            <p className="form-message form-error" role="alert">
+              Kontrol listesi bu adımda kaydedilemiyor. Kaydetmeden önce görev bilgilerini düzenle.
+            </p>
+          )}
           <nav className="task-draft-actions" aria-label="Görev önizleme işlemleri">
-            <button type="button" onClick={() => setPreview(null)}>Görev Bilgilerini Düzenle</button>
-            <button type="button" onClick={() => {
+            {onSave && (
+              <button type="button" disabled={isSaving || !assignee || preview.checklist.length > 0}
+                onClick={() => onSave(preview)}>{isSaving ? 'Kaydediliyor…' : 'Görevi Kaydet'}</button>
+            )}
+            <button type="button" disabled={isSaving} onClick={() => {
+              setPreview(null); onClearSaveError?.()
+            }}>Görev Bilgilerini Düzenle</button>
+            <button type="button" disabled={isSaving} onClick={() => {
               setPreview(null)
               setValues(emptyTaskForm())
               setErrors({})
+              onClearSaveError?.()
             }}>Yeni Taslak Hazırla</button>
           </nav>
         </>
@@ -155,17 +178,17 @@ function TaskDraftEditor({ userId, projectId, projectTitle, members, onBack }: P
             <textarea {...inputProps('expected_output')} rows={3} required onChange={(event) => update('expected_output', event.target.value)} />
             {fieldError('expected_output')}
           </div>
-          <div className="task-draft-field">
+          {!onSave && <div className="task-draft-field">
             <label htmlFor={`${prefix}-checklist_text`}>Kontrol listesi</label>
             <p className="task-draft-help" id={`${prefix}-checklist-help`}>Her satıra bir yapılacak iş yazabilirsin.</p>
             <textarea {...inputProps('checklist_text')} aria-describedby={`${prefix}-checklist-help`} rows={4} onChange={(event) => update('checklist_text', event.target.value)} />
-          </div>
-          <button type="submit">Görevi Önizle</button>
+          </div>}
+          <button type="submit" disabled={isSaving}>Görevi Önizle</button>
         </form>
       )}
 
       <nav className="projects-nav" aria-label="Görev taslağından dönüş">
-        <button type="button" onClick={onBack}>Proje Ayrıntılarına Dön</button>
+        <button type="button" disabled={isSaving} onClick={onBack}>{backLabel}</button>
       </nav>
     </section>
   )

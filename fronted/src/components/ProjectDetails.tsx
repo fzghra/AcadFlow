@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createInvitation, getProject, listProjectMembers } from '../services/projectService'
 import type { InvitationRole, ProjectDetail, ProjectMember } from '../types/project'
-import TaskDraftPanel from './TaskDraftPanel'
+import ProjectTasks from './ProjectTasks'
 
 type Props = {
   userId: number
@@ -113,14 +113,15 @@ function ProjectDetails({ userId, projectId, onBack, onBusyChange }: Props) {
     }
   }
 
-  if (showTaskDraft && canInvite && state.status === 'ready') {
+  if (showTaskDraft && membership && state.status === 'ready') {
     return (
-      <TaskDraftPanel
+      <ProjectTasks
         userId={userId}
         projectId={projectId}
         projectTitle={state.project.title}
         members={state.members}
         onBack={() => setShowTaskDraft(false)}
+        onBusyChange={onBusyChange}
       />
     )
   }
@@ -144,9 +145,9 @@ function ProjectDetails({ userId, projectId, onBack, onBusyChange }: Props) {
             <p><strong>Başlangıç:</strong> {formatDate(state.project.start_date)}</p>
             <p><strong>Bitiş:</strong> {formatDate(state.project.end_date)}</p>
             {membership && <p><strong>Projedeki rolün:</strong> {roleName(membership.role)}</p>}
-            {canInvite && (
+            {membership && (
               <button type="button" disabled={isInviting} onClick={() => setShowTaskDraft(true)}>
-                Görev Taslağı Hazırla
+                Görevleri Aç
               </button>
             )}
           </article>

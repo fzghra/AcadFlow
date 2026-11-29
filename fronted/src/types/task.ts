@@ -1,8 +1,9 @@
-export const taskPriorities = ['low', 'medium', 'high', 'urgent'] as const
+export const taskPriorities = ['low', 'medium', 'high', 'critical'] as const
+export const taskStatuses = ['todo', 'in_progress', 'in_review', 'revision_requested', 'approved'] as const
 
 export type TaskPriority = typeof taskPriorities[number]
 
-// Bu tip yalnızca web önizlemesi içindir; görev API sözleşmesi henüz tanımlanmadı.
+// Kontrol listesi ayrı bir uçtan kaydedilir; görev oluşturma gövdesine dahil edilmez.
 export type TaskDraft = {
   project_id: number
   title: string
@@ -25,3 +26,33 @@ export type TaskFormValues = {
 }
 
 export type TaskFormErrors = Partial<Record<keyof TaskFormValues, string>>
+
+export type TaskCreateInput = {
+  title: string
+  description: string
+  expected_output: string
+  priority: TaskPriority
+  due_date: string
+  assignee_id: number
+  parent_task_id: number | null
+}
+
+export type Task = {
+  id: number
+  project_id: number
+  parent_task_id: number | null
+  title: string
+  description: string | null
+  expected_output: string | null
+  status: string
+  priority: string
+  due_date: string | null
+  assignee_id: number | null
+  assignee_name: string | null
+  created_by: number
+}
+
+export type TaskFilters = {
+  status?: string
+  assignee_id?: number
+}

@@ -205,3 +205,58 @@ class TaskComment(Base):
 
 	task = relationship("Task", back_populates="comments")
 	author = relationship("User", back_populates="task_comments")
+# ============================================================================
+# FAZ 5: TESLİMLER (SUBMISSIONS), İNCELEMELER (REVIEWS) VE TOPLANTILAR (MEETINGS)
+# ============================================================================
+
+class Submission(Base):
+	"""Bir göreve ait akademik çıktı, dosya bağlantısı ve sürüm teslimlerini tutar."""
+	__tablename__ = "submissions"
+
+	id = Column(Integer, primary_key=True, index=True)
+	task_id = Column(Integer, ForeignKey("tasks.id"), nullable=False, index=True)
+	submitted_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+	version = Column(Integer, default=1, nullable=False)
+	content_url = Column(String, nullable=True)
+	notes = Column(Text, nullable=True)
+	status = Column(String, default="submitted", nullable=False)
+	created_at = Column(DateTime, default=utc_now)
+
+	task = relationship("Task")
+	submitter = relationship("User")
+	reviews = relationship("Review", back_populates="submission", cascade="all, delete-orphan")
+
+
+class Review(Base):
+	"""Proje yürütücüsünün teslim edilen çıktılara yaptığı değerlendirme ve kararları tutar."""
+	__tablename__ = "reviews"
+
+	id = Column(Integer, primary_key=True, index=True)
+	submission_id = Column(Integer, ForeignKey("submissions.id"), nullable=False, index=True)
+	reviewer_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+	decision = Column(String, nullable=False)
+	score = Column(Integer, nullable=True)
+	feedback = Column(Text, nullable=True)
+	created_at = Column(DateTime, default=utc_now)
+
+	submission = relationship("Submission", back_populates="reviews")
+	reviewer = relationship("User")
+
+
+class Meeting(Base):
+	"""Proje ekibinin toplantı planlarını, gündemini ve toplantı tutanaklarını saklar."""
+	__tablename__ = "meetings"
+
+	id = Column(Integer, primary_key=True, index=True)
+	project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+	created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+	title = Column(String, nullable=False)
+	agenda = Column(Text, nullable=True)
+	scheduled_at = Column(DateTime, nullable=False)
+	location_or_link = Column(String, nullable=True)
+	notes = Column(Text, nullable=True)
+	created_at = Column(DateTime, default=utc_now)
+
+	project = relationship("Project")
+	creator = relationship("User")
+	

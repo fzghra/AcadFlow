@@ -233,3 +233,72 @@ class KanbanBoardResponse(BaseModel):
 	in_review: list[TaskResponse] = []
 	revision_requested: list[TaskResponse] = []
 	approved: list[TaskResponse] = []
+# ============================================================================
+# FAZ 5: TESLİMLER, İNCELEMELER VE TOPLANTILAR ŞEMALARI
+# ============================================================================
+
+ReviewDecision = Literal["approved", "revision_requested"]
+
+
+class SubmissionCreate(BaseModel):
+	content_url: Optional[str] = Field(None, description="Dosya veya depo bağlantısı")
+	notes: Optional[str] = Field(None, description="Teslim açıklaması")
+
+
+class ReviewCreate(BaseModel):
+	decision: ReviewDecision
+	score: Optional[int] = Field(None, ge=0, le=100)
+	feedback: Optional[str] = None
+
+
+class ReviewResponse(BaseModel):
+	id: int
+	submission_id: int
+	reviewer_id: int
+	reviewer_name: str
+	decision: str
+	score: Optional[int] = None
+	feedback: Optional[str] = None
+	created_at: datetime
+
+
+class SubmissionResponse(BaseModel):
+	id: int
+	task_id: int
+	submitted_by: int
+	submitter_name: str
+	version: int
+	content_url: Optional[str] = None
+	notes: Optional[str] = None
+	status: str
+	created_at: datetime
+	reviews: list[ReviewResponse] = []
+
+
+class MeetingCreate(BaseModel):
+	title: str = Field(..., min_length=1)
+	agenda: Optional[str] = None
+	scheduled_at: datetime
+	location_or_link: Optional[str] = None
+	notes: Optional[str] = None
+
+
+class MeetingUpdate(BaseModel):
+	title: Optional[str] = Field(None, min_length=1)
+	agenda: Optional[str] = None
+	scheduled_at: Optional[datetime] = None
+	location_or_link: Optional[str] = None
+	notes: Optional[str] = None
+
+
+class MeetingResponse(BaseModel):
+	id: int
+	project_id: int
+	created_by: int
+	creator_name: str
+	title: str
+	agenda: Optional[str] = None
+	scheduled_at: datetime
+	location_or_link: Optional[str] = None
+	notes: Optional[str] = None
+	created_at: datetime

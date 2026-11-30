@@ -904,3 +904,258 @@ def add_task_comment(
 		content=comment.content,
 		created_at=comment.created_at,
 	)
+# ============================================================================
+# FAZ 5: TESLİMLER (SUBMISSIONS), İNCELEMELER (REVIEWS) VE TOPLANTILAR (MEETINGS)
+# ============================================================================
+
+def build_submission_response(submission: models.Submission) -> schemas.SubmissionResponse:
+	review_list = [
+		schemas.ReviewResponse(
+			id=rev.id,
+			submission_id=rev.submission_id,
+			reviewer_id=rev.reviewer_id,
+			reviewer_name=rev.reviewer.full_name if rev.reviewer else "Bilinmiyor",
+			decision=rev.decision,
+			score=rev.score,
+			feedback=rev.feedback,
+			created_at=rev.created_at,
+		)
+		for rev in submission.reviews
+	]
+	return schemas.SubmissionResponse(
+		id=submission.id,
+		task_id=submission.task_id,
+		submitted_by=submission.submitted_by,
+		submitter_name=submission.submitter.full_name if submission.submitter else "Bilinmiyor",
+		version=submission.version,
+		content_url=submission.content_url,
+		notes=submission.notes,
+		status=submission.status,
+		created_at=submission.created_at,
+		reviews=review_list,
+	)
+
+
+@app.post("/api/tasks/{task_id}/submissions", response_model=schemas.SubmissionResponse, status_code=status.HTTP_201_CREATED)
+def create_submission(
+	task_id: int,
+	payload: schemas.SubmissionCreate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Göreve yeni sürüm teslimi ekler ve görevi otomatik 'in_review' durumuna geçirir."""
+	task, membership = get_task_and_verify_member(task_id, current_user.id, db)
+	if membership.role == "viewer":
+		raise HTTPException(status_code=403, detail="İzleyici rolündeki üyeler teslim gönderemez.")
+
+	if not payload.content_url and not payload.notes:
+		raise HTTPException(status_code=400, detail="Teslim için bağlantı (content_url) veya açıklama (notes) girilmelidir.")
+
+	last_version = (
+		db.query(models.Submission)
+		.filter(models.Submission.task_id == task.id)
+		.count()
+	)
+
+	submission = models.Submission(
+		task_id=task.id,
+		submitted_by=current_user.id,
+		version=last_version + 1,
+		content_url=payload.content_url.strip() if payload.content_url else None,
+		notes=payload.notes.strip() if payload.notes else None,
+		status="submitted",
+	)
+	db.add(submission)
+
+	if task.status in {"todo", "in_progress", "revision_requested"}:
+		task.status = "in_review"
+
+	db.commit()
+	db.refresh(submission)
+	return build_submission_response(submission)
+
+
+@app.get("/api/tasks/{task_id}/submissions", response_model=list[schemas.SubmissionResponse])
+def list_task_submissions(
+	task_id: int,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Bir göreve yapılmış tüm teslim sürümlerini ve incelemelerini listeler."""
+	task, _ = get_task_and_verify_member(task_id, current_user.id, db)
+	submissions = (
+		db.query(models.Submission)
+		.filter(models.Submission.task_id == task.id)
+		.order_by(models.Submission.version.desc())
+		.all()
+	)
+	return [build_submission_response(s) for s in submissions]
+
+
+@app.post("/api/submissions/{submission_id}/reviews", response_model=schemas.ReviewResponse, status_code=status.HTTP_201_CREATED)
+def create_review(
+	submission_id: int,
+	payload: schemas.ReviewCreate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Yalnızca proje sahibi (owner) teslimi onaylayabilir veya revizyon isteyebilir."""
+	submission = db.query(models.Submission).filter(models.Submission.id == submission_id).first()
+	if not submission:
+		raise HTTPException(status_code=404, detail="Teslim kaydı bulunamadı.")
+
+	task, membership = get_task_and_verify_member(submission.task_id, current_user.id, db)
+	if membership.role != "owner":
+		raise HTTPException(status_code=403, detail="Yalnızca proje sahibi (owner) teslim incelemesi yapabilir.")
+
+	review = models.Review(
+		submission_id=submission.id,
+		reviewer_id=current_user.id,
+		decision=payload.decision,
+		score=payload.score,
+		feedback=payload.feedback.strip() if payload.feedback else None,
+	)
+	db.add(review)
+
+	submission.status = payload.decision
+	task.status = payload.decision
+
+	db.commit()
+	db.refresh(review)
+
+	return schemas.ReviewResponse(
+		id=review.id,
+		submission_id=review.submission_id,
+		reviewer_id=review.reviewer_id,
+		reviewer_name=current_user.full_name,
+		decision=review.decision,
+		score=review.score,
+		feedback=review.feedback,
+		created_at=review.created_at,
+	)
+
+
+@app.post("/api/projects/{project_id}/meetings", response_model=schemas.MeetingResponse, status_code=status.HTTP_201_CREATED)
+def create_meeting(
+	project_id: int,
+	payload: schemas.MeetingCreate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Proje için yeni toplantı kaydı oluşturur."""
+	membership = get_membership(project_id, current_user.id, db)
+	if not membership:
+		raise HTTPException(status_code=403, detail="Bu projeye erişim yetkiniz yok.")
+	if membership.role == "viewer":
+		raise HTTPException(status_code=403, detail="İzleyici rolündeki üyeler toplantı oluşturamaz.")
+
+	scheduled_naive = (
+		payload.scheduled_at.astimezone(timezone.utc).replace(tzinfo=None)
+		if payload.scheduled_at.tzinfo
+		else payload.scheduled_at
+	)
+
+	meeting = models.Meeting(
+		project_id=project_id,
+		created_by=current_user.id,
+		title=payload.title.strip(),
+		agenda=payload.agenda.strip() if payload.agenda else None,
+		scheduled_at=scheduled_naive,
+		location_or_link=payload.location_or_link.strip() if payload.location_or_link else None,
+		notes=payload.notes.strip() if payload.notes else None,
+	)
+	db.add(meeting)
+	db.commit()
+	db.refresh(meeting)
+
+	return schemas.MeetingResponse(
+		id=meeting.id,
+		project_id=meeting.project_id,
+		created_by=meeting.created_by,
+		creator_name=current_user.full_name,
+		title=meeting.title,
+		agenda=meeting.agenda,
+		scheduled_at=meeting.scheduled_at,
+		location_or_link=meeting.location_or_link,
+		notes=meeting.notes,
+		created_at=meeting.created_at,
+	)
+
+
+@app.get("/api/projects/{project_id}/meetings", response_model=list[schemas.MeetingResponse])
+def list_project_meetings(
+	project_id: int,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Projenin tüm toplantılarını kronolojik sırada listeler."""
+	membership = get_membership(project_id, current_user.id, db)
+	if not membership:
+		raise HTTPException(status_code=403, detail="Bu projeye erişim yetkiniz yok.")
+
+	meetings = (
+		db.query(models.Meeting)
+		.filter(models.Meeting.project_id == project_id)
+		.order_by(models.Meeting.scheduled_at.asc())
+		.all()
+	)
+	return [
+		schemas.MeetingResponse(
+			id=m.id,
+			project_id=m.project_id,
+			created_by=m.created_by,
+			creator_name=m.creator.full_name if m.creator else "Bilinmiyor",
+			title=m.title,
+			agenda=m.agenda,
+			scheduled_at=m.scheduled_at,
+			location_or_link=m.location_or_link,
+			notes=m.notes,
+			created_at=m.created_at,
+		)
+		for m in meetings
+	]
+
+
+@app.patch("/api/meetings/{meeting_id}", response_model=schemas.MeetingResponse)
+def update_meeting(
+	meeting_id: int,
+	payload: schemas.MeetingUpdate,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Toplantı bilgilerini veya toplantı sonrası alınan tutanak notlarını günceller."""
+	meeting = db.query(models.Meeting).filter(models.Meeting.id == meeting_id).first()
+	if not meeting:
+		raise HTTPException(status_code=404, detail="Toplantı bulunamadı.")
+
+	membership = get_membership(meeting.project_id, current_user.id, db)
+	if not membership:
+		raise HTTPException(status_code=403, detail="Bu projeye erişim yetkiniz yok.")
+	if membership.role == "viewer":
+		raise HTTPException(status_code=403, detail="İzleyici rolündeki üyeler toplantıyı düzenleyemez.")
+
+	update_data = payload.model_dump(exclude_unset=True)
+	if "scheduled_at" in update_data and update_data["scheduled_at"] is not None:
+		dt = update_data["scheduled_at"]
+		update_data["scheduled_at"] = (
+			dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+		)
+
+	for field, value in update_data.items():
+		setattr(meeting, field, value.strip() if isinstance(value, str) else value)
+
+	db.commit()
+	db.refresh(meeting)
+
+	return schemas.MeetingResponse(
+		id=meeting.id,
+		project_id=meeting.project_id,
+		created_by=meeting.created_by,
+		creator_name=meeting.creator.full_name if meeting.creator else "Bilinmiyor",
+		title=meeting.title,
+		agenda=meeting.agenda,
+		scheduled_at=meeting.scheduled_at,
+		location_or_link=meeting.location_or_link,
+		notes=meeting.notes,
+		created_at=meeting.created_at,
+	)

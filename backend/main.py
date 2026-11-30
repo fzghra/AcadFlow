@@ -726,6 +726,11 @@ def transition_task_status(
 		raise HTTPException(status_code=403, detail="İzleyici rolündeki üyeler görev durumunu değiştiremez.")
 
 	new_status = payload.status
+	if new_status in {"approved", "revision_requested"} and membership.role != "owner":
+		raise HTTPException(
+			status_code=403,
+			detail="Yalnızca proje sahibi (owner) onay veya revizyon kararı verebilir.",
+		)
 	if new_status == task.status:
 		return build_task_response(task)
 

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { addChecklistItem, addTaskComment, addTaskDependency, createTask, getTaskDetail, listTasks, TaskApiError, TaskResultUnknownError, transitionTaskStatus, updateChecklistItem, updateTask } from '../services/taskService'
 import type { ProjectMember } from '../types/project'
@@ -8,6 +8,7 @@ import { priorityNames, statusNames } from '../utils/taskDraft'
 import TaskDraftPanel from './TaskDraftPanel'
 import TaskEditPanel from './TaskEditPanel'
 import { nextTaskStatuses, requiresApprovedDependencies } from '../utils/taskWorkflow'
+import TaskSubmissions from './TaskSubmissions'
 import './TaskDetails.css'
 
 type Props = {
@@ -74,9 +75,11 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
   const [unconfirmedTaskUpdate, setUnconfirmedTaskUpdate] = useState(false)
   const [statusValue, setStatusValue] = useState('')
   const [statusError, setStatusError] = useState('')
+  const [submissionBusy, setSubmissionBusy] = useState(false)
+  const [hasSubmissions, setHasSubmissions] = useState(false)
   const membership = members.find((member) => member.user_id === userId)
   const canEdit = membership?.role === 'owner' || membership?.role === 'researcher'
-  const busy = operation !== null
+  const busy = operation !== null || submissionBusy
   const ready = !busy && !loading && !needsReload && !loadError
   const canWrite = canEdit && ready
   // Yorum adresi tüm proje üyelerine açık; görev düzenleme yetkisi ayrı kalır.
@@ -85,8 +88,22 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
   const availableDependencies = candidates.filter((candidate) => candidate.id !== taskId &&
     !task?.dependencies.some((dependency) => dependency.depends_on_task_id === candidate.id))
   const statusChoices = nextTaskStatuses(task?.status ?? '', membership?.role)
+    .filter((value) => !hasSubmissions || (value !== 'approved' && value !== 'revision_requested'))
   const blockingDependencies = task?.dependencies.filter((dependency) => dependency.depends_on_task_status !== 'approved') ?? []
   const statusBlocked = requiresApprovedDependencies(statusValue) && blockingDependencies.length > 0
+
+  const onSubmissionBusyChange = useCallback((value: boolean) => {
+    inFlight.current = value; setSubmissionBusy(value); onBusyChange(value)
+  }, [onBusyChange])
+  const onSubmissionLoaded = useCallback((detail: TaskDetail, hasHistory: boolean) => {
+    setTask(detail); setHasSubmissions(hasHistory); setNeedsReload(false); setStatusValue(''); setStatusError('')
+  }, [])
+  const onSubmissionSyncFailure = useCallback((status?: number) => {
+    setNeedsReload(true)
+    if (status && [401, 403, 404].includes(status)) {
+      setTask(null); setLoadError('Görev erişimi doğrulanamadı. Projeyi yeniden aç.')
+    }
+  }, [])
 
   useEffect(() => {
     mounted.current = true
@@ -312,6 +329,7 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
       <section className="task-detail-section" aria-labelledby={`${prefix}-status-heading`}>
         <h3 id={`${prefix}-status-heading`}>Görev Durumu</h3>
         <p>Mevcut durum: <strong>{statusName(task.status)}</strong></p>
+        {hasSubmissions && membership.role === 'owner' && <p>Onay ve revizyon kararını Teslimler ve İnceleme bölümünden kaydedebilirsin.</p>}
         {canEdit && (statusChoices.length ? <form className="task-dependency-form task-status-form" onSubmit={saveStatus} noValidate>
           <label htmlFor={`${prefix}-status`}>Yeni durum</label>
           <select id={`${prefix}-status`} ref={statusInput} name="task_status" value={statusValue} disabled={!canWrite}
@@ -326,6 +344,10 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
           <button type="submit" disabled={!canWrite || statusBlocked}>{operation === 'status' ? 'Güncelleniyor…' : 'Durumu Güncelle'}</button>
         </form> : <p>Bu durumda kullanabileceğin bir durum geçişi bulunmuyor.</p>)}
       </section>
+
+      <TaskSubmissions userId={userId} projectId={projectId} task={task} role={membership.role}
+        externalBusy={operation !== null || loading} writeBlocked={needsReload || Boolean(loadError)} sourceReload={reload}
+        onBusyChange={onSubmissionBusyChange} onLoaded={onSubmissionLoaded} onSyncFailure={onSubmissionSyncFailure} />
 
       <section className="task-detail-section" aria-labelledby={`${prefix}-subtasks`}>
         <h3 id={`${prefix}-subtasks`}>Alt Görevler ({task.subtasks.length})</h3>

@@ -1,0 +1,47 @@
+.task-details .task-submissions { border-top: 1px solid #dbe3f0; padding-top: 1.5rem; margin-top: 2rem; }
+.task-submissions *, .task-submissions *::before, .task-submissions *::after { box-sizing: border-box; }
+.task-submissions .submission-heading, .task-submissions .submission-record > header,
+.task-submissions .submission-reviews header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.task-submissions .submission-heading h3, .task-submissions .submission-record h4 { margin: 0; }
+.task-submissions .submission-heading p { margin: .5rem 0; }
+.task-submissions .submission-heading > div { min-width: 0; }
+.task-details .task-submissions button { min-height: 2.75rem; width: auto; }
+.task-submissions button:disabled { opacity: .6; cursor: not-allowed; }
+.task-submissions .submission-versions { display: flex; flex-wrap: wrap; gap: .65rem; margin: 1.25rem 0; }
+.task-submissions .submission-versions button { display: grid; gap: .3rem; padding: .7rem 1rem; color: #243657; background: #f5f7fc; border: 1px solid #cbd5e1; text-align: left; }
+.task-submissions .submission-versions button[aria-pressed='true'] { border: 2px solid #1d4ed8; color: #173b9d; background: #eff4ff; }
+.task-submissions .submission-versions span { font-size: .8rem; font-weight: 400; }
+.task-submissions .submission-record { min-width: 0; padding: 1.15rem; border: 1px solid #dbe3f0; border-radius: .85rem; background: #fff; }
+.task-submissions .submission-record h4 { font-size: 1.05rem; }
+.task-submissions .submission-badge { border-radius: 999px; padding: .35rem .65rem; background: #eef2ff; color: #3730a3; font-size: .8rem; font-weight: 700; }
+.task-submissions .submission-approved { background: #e8f6ed; color: #166534; }
+.task-submissions .submission-revision_requested { background: #fff4db; color: #815200; }
+.task-submissions .submission-meta, .task-submissions time { color: #53627a; font-size: .875rem; }
+.task-submissions .submission-content { margin: 1.2rem 0; }
+.task-submissions .submission-content p, .task-submissions .submission-feedback { white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-submissions .submission-content a { color: #1d4ed8; text-decoration: underline; overflow-wrap: anywhere; }
+.task-submissions .submission-reviews { list-style: none; padding: 0; display: grid; gap: .8rem; margin: 1rem 0; }
+.task-submissions .submission-reviews li { border-left: 3px solid #cbd7ef; padding: .8rem 1rem; background: #f8faff; border-radius: 0 .5rem .5rem 0; }
+.task-submissions .submission-reviews p { margin: .5rem 0 0; }
+.task-submissions .submission-new { margin-top: 1.25rem; }
+.task-submissions .submission-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .65rem; margin-top: 1rem; padding: 1rem; border: 1px solid #dbe3f0; border-radius: .75rem; background: #f8faff; min-width: 0; }
+.task-submissions .submission-form p { margin: .25rem 0; }
+.task-submissions .submission-form label { font-weight: 700; margin: 0; }
+.task-submissions .submission-form input, .task-submissions .submission-form select, .task-submissions .submission-form textarea {
+  width: 100%; min-width: 0; margin: 0; padding: .7rem; font: inherit; border: 1px solid #b9c7df; border-radius: .6rem; background: #fff; color: #18263b;
+}
+.task-submissions .submission-form input, .task-submissions .submission-form select { height: 2.9rem; min-height: 0; }
+.task-submissions .submission-form textarea { min-height: 7.5rem; resize: vertical; }
+.task-submissions .submission-actions { display: flex; flex-wrap: wrap; gap: .7rem; margin-top: .35rem; }
+.task-submissions .submission-secondary { background: #fff; color: #173b9d; border: 1px solid #b9c7df; }
+.task-submissions .submission-attention { margin: 1rem 0; padding: .8rem; border: 1px solid #d7b871; border-radius: .6rem; background: #fffbeb; color: #684c13; }
+.task-submissions .submission-attention p { margin: 0 0 .75rem; }
+.task-submissions .submission-success { color: #166534; background: #effaf3; padding: .8rem; border-radius: .6rem; }
+.task-submissions p, .task-submissions h3, .task-submissions h4 { overflow-wrap: anywhere; }
+.task-submissions input:focus-visible, .task-submissions textarea:focus-visible, .task-submissions select:focus-visible, .task-submissions button:focus-visible, .task-submissions a:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 3px; }
+@media (max-width: 640px) {
+  .task-submissions .submission-heading { align-items: stretch; flex-direction: column; }
+  .task-submissions .submission-heading > button, .task-submissions .submission-actions > button { width: 100%; }
+  .task-submissions .submission-record, .task-submissions .submission-form { padding: .85rem; }
+  .task-submissions .submission-actions { flex-direction: column; }
+}

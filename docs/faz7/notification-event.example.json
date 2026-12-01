@@ -1,0 +1,24 @@
+{
+  "example_only": true,
+  "event": {
+    "schema_version": "acadflow.notification-event.v1",
+    "event_key": "task.assigned:3:sample-operation-301",
+    "event_type": "task.assigned",
+    "project_id": 41,
+    "actor_user_id": 1,
+    "resource": {
+      "type": "task",
+      "id": 3
+    },
+    "recipient_user_ids": [
+      2
+    ],
+    "occurred_at": "2026-12-02T12:00:00Z",
+    "payload": {
+      "title": "Kaynak Karşılaştırma Tablosu",
+      "assignee_id": 2,
+      "due_date": "2026-12-05",
+      "status": "todo"
+    }
+  }
+}

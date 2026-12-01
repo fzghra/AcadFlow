@@ -1,0 +1,64 @@
+FAZ 7 — İLETİŞİM MODÜLÜYLE BAĞLANTI
+
+Bu dosya bağlantı önerisi ve web arayüzüdür; mevcut backend sözleşmesi değildir.
+Uç nokta adları tahmin edilmedi. Güncel OpenAPI alındığında eşleme yapılacak.
+
+1. Web bağlantı noktası
+fronted/src/types/announcement.ts -> AnnouncementGateway
+fronted/src/services/announcementService.ts -> announcementGateway
+Varsayılan available:false. SMTP/FCM anahtarı tarayıcıya konmaz.
+
+Gerçek API hazır olduğunda arayüzün üç metodu sunucuya bağlanır:
+- permissions(userId, projectId, signal) -> can_send: boolean
+- history(userId, projectId, cursor, signal) -> items ve next_cursor
+- send(userId, input, signal) -> kaydedilmiş AnnouncementRecord
+Bu fonksiyon adları HTTP adresi değildir. Sunucu alanları bu görünüm tiplerine dönüştürülür.
+Kimlik doğrulama mevcut sistemin gerçek yöntemini kullanmalı; proje/rol ve her alıcı sunucuda da denetlenmeli.
+owner/researcher webde taslak hazırlayabilir; gönderim için ayrıca sunucudan can_send:true gerekir.
+viewer yalnız geçmişi görüntüler. Kesin yetkileri API sahibiyle doğrulayın.
+
+Gönderim girdisi: proje, başlık, düz metin içerik, benzersiz üye kimlikleri, kanallar ve idempotency_key.
+İdempotency anahtarı sunucuda kalıcı benzersizlikle desteklenmelidir. Aynı istek ikinci duyuru oluşturmaz.
+Yanıt: duyuru/proje/oluşturan kimliği, zaman, içerik, aynı anahtar, kanallar ve her alıcı/kanalın sonucu.
+Her alıcı için her seçili kanalda bir sonuç bulunur; tek bir alıcı hatası diğer sonuçları kaybettirmez.
+Durumlar: queued, provider_accepted, delivered, read, failed.
+Sağlayıcı yalnız kabul bildirdiyse provider_accepted kullanılır. Teslim/okunma uydurulmaz.
+Kesin 4xx retleri AnnouncementRejectedError ile, kimlik/erişim kaybı accessLost:true ile eşlenir.
+Bağlantı kesilmesi, 5xx veya doğrulanamayan başarılı yanıt kesin ret değildir; normal hata olarak fırlatılır.
+Web bu durumda tekrar göndermez. Geçmiş yenilenir, kullanıcı kaydı kontrol eder ve boş yeni taslak açar.
+
+2. Sunucu olayları — henüz çağıran yere bağlanmadı
+backend/notification_events.py iş verisini üretir; e-posta göndermez veya kayıt tutmaz.
+Güvenilir sunucu verileri ve aynı projeden alınmış güncel member_ids kullanılmalı.
+- Görev oluşturma veya assignee_id değişimi: task_assignment_event.
+  Eski/yeni sorumlu aynıysa veya yeni sorumlu yoksa olay çıkmaz. Alıcı yalnız yeni sorumludur.
+- Katılımcı ilk kez kaydedildiğinde: meeting_invitation_event.
+  Alıcı katılımcının kendisidir. Aynı participant.id yeniden aynı olayı üretir.
+- Toplantı tarih/plan değişimi: meeting_change_event.
+  recipient_user_ids sunucunun ilgili toplantının güncel davetlilerinden seçtiği liste olmalı.
+  Proje üyeleri listesinin tamamı davetli listesi olarak kullanılamaz.
+- Hatırlatma görevi: task_deadline_event; görev sorumlusuna due_soon veya overdue verisi üretir.
+
+operation_id sunucu işleminin kalıcı tekil kimliğidir. Yeniden denemede aynı kimlik kullanılır.
+Yeni ayrı atama/değişiklikte yeni kimlik kullanılır. Webden güvenilir olay/alıcı bilgisi kabul edilmez.
+Üyelik, kaynak proje ilişkisi ve yetki asıl kayıt işlemi içinde kontrol edilir.
+Görev/toplantı kaydı ve üretilen olay aynı transaction içinde kalıcılaştırılmalı.
+Olay anahtarında benzersizlik, işleyicide idempotency ve başarıdan sonra gönderim yapılması gerekir.
+İletişim modülü bu kalıcı tüketim katmanını sağladığında işlem noktalarına bağlayın.
+Görev onayı/teslim/revizyon gibi Zehra'ya ait olaylar aynı zarfı kullanabilir;
+bu pakette o akışlara müdahale edilmedi. Bağlantı tamamlanmadan otomatik bildirim çalışıyor denemez.
+
+3. Ortak son tarih kuralı — acadflow.deadline.v1
+Gün hesabı Türkiye saati UTC+03:00 ile yapılır. due_date yalnız YYYY-MM-DD günüdür.
+Açık durumlar: todo, in_progress, in_review, revision_requested. approved kapalıdır.
+Son tarih Türkiye'de bugünden önceyse gecikmiştir. Son tarih günü boyunca gecikmiş sayılmaz.
+Bugün/yarın/iki gün sonrasına ait açık görevler due_soon'dur. Bu iki günlük pencere önerilen ilk ayardır.
+Son tarihi olmayan veya tanınmayan durumdaki görev gecikmiş diye işaretlenmez.
+Web: taskDeadline.ts. Bildirim: task_deadlines.py. Aynı 12 sınır örneği tests/faz7/deadline-cases.json'dadır.
+Bildirim hatırlatma anahtarı görev/tür/son tarih/Türkiye günü birleşimidir; gün içinde yeniden deneme aynı anahtarı taşır.
+Ölçüt veya durum listesi değiştirilirse iki uygulama ve ortak örnekler birlikte güncellenmelidir.
+
+4. Canlı doğrulama bekleyenler
+Gerçek API ile yetkili/yetkisiz kullanıcı, doğru alıcı ve proje, kısmi başarısızlık, belirsiz gönderim,
+anahtar tekrarında tek kayıt, toplantı daveti ve görev ataması, son tarih sınırı, teslim/revizyon olayları,
+SMTP/FCM sağlayıcı sonucu ve yeniden deneme kontrol edilir. Mobil kontrol Zehra'nın kapsamındadır.

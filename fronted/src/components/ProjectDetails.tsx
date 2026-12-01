@@ -3,6 +3,7 @@ import { createInvitation, getProject, listProjectMembers } from '../services/pr
 import type { InvitationRole, ProjectDetail, ProjectMember } from '../types/project'
 import ProjectTasks from './ProjectTasks'
 import ProjectMeetings from './ProjectMeetings'
+import ProjectAnnouncements from './ProjectAnnouncements'
 
 type Props = {
   userId: number
@@ -47,6 +48,7 @@ function ProjectDetailsScreen({ userId, projectId, onBack, onBusyChange }: Props
   const [message, setMessage] = useState('')
   const [showTaskDraft, setShowTaskDraft] = useState(false)
   const [showMeetings, setShowMeetings] = useState(false)
+  const [showAnnouncements, setShowAnnouncements] = useState(false)
   const isMounted = useRef(false)
   const inProgress = useRef(false)
 
@@ -115,6 +117,11 @@ function ProjectDetailsScreen({ userId, projectId, onBack, onBusyChange }: Props
     }
   }
 
+  if (showAnnouncements && membership && state.status === 'ready') {
+    return <ProjectAnnouncements userId={userId} projectId={projectId}
+      onBack={() => setShowAnnouncements(false)} onBusyChange={onBusyChange} />
+  }
+
   if (showMeetings && membership && state.status === 'ready') {
     return <ProjectMeetings userId={userId} projectId={projectId} projectTitle={state.project.title}
       members={state.members} onBack={() => setShowMeetings(false)} onBusyChange={onBusyChange} />
@@ -159,6 +166,9 @@ function ProjectDetailsScreen({ userId, projectId, onBack, onBusyChange }: Props
                 </button>
                 <button type="button" disabled={isInviting} onClick={() => setShowMeetings(true)}>
                   Toplantıları Aç
+                </button>
+                <button type="button" disabled={isInviting} onClick={() => setShowAnnouncements(true)}>
+                  Duyuruları Aç
                 </button>
               </div>
             )}

@@ -1,0 +1,86 @@
+[
+  {
+    "name": "before_midnight",
+    "status": "in_progress",
+    "due_date": "2026-12-01",
+    "now": "2026-12-01T20:59:59Z",
+    "expected": "due_soon"
+  },
+  {
+    "name": "after_midnight",
+    "status": "in_progress",
+    "due_date": "2026-12-01",
+    "now": "2026-12-01T21:00:00Z",
+    "expected": "overdue"
+  },
+  {
+    "name": "approved",
+    "status": "approved",
+    "due_date": "2020-01-01",
+    "now": "2026-12-02T12:00:00Z",
+    "expected": "closed"
+  },
+  {
+    "name": "review_still_open",
+    "status": "in_review",
+    "due_date": "2026-12-01",
+    "now": "2026-12-02T12:00:00Z",
+    "expected": "overdue"
+  },
+  {
+    "name": "revision_still_open",
+    "status": "revision_requested",
+    "due_date": "2026-12-01",
+    "now": "2026-12-02T12:00:00Z",
+    "expected": "overdue"
+  },
+  {
+    "name": "no_date",
+    "status": "todo",
+    "due_date": null,
+    "now": "2026-12-02T12:00:00Z",
+    "expected": "missing"
+  },
+  {
+    "name": "unknown_status",
+    "status": "cancelled",
+    "due_date": "2020-01-01",
+    "now": "2026-12-02T12:00:00Z",
+    "expected": "unknown"
+  },
+  {
+    "name": "invalid_day",
+    "status": "todo",
+    "due_date": "2026-02-30",
+    "now": "2026-12-02T12:00:00Z",
+    "expected": "unknown"
+  },
+  {
+    "name": "two_days",
+    "status": "todo",
+    "due_date": "2026-12-04",
+    "now": "2026-12-02T12:00:00Z",
+    "expected": "due_soon"
+  },
+  {
+    "name": "three_days",
+    "status": "todo",
+    "due_date": "2026-12-05",
+    "now": "2026-12-02T12:00:00Z",
+    "expected": "later"
+  },
+  {
+    "name": "leap_day",
+    "status": "todo",
+    "due_date": "2028-02-29",
+    "now": "2028-02-27T12:00:00Z",
+    "expected": "due_soon"
+  },
+  {
+    "name": "today",
+    "status": "todo",
+    "due_date": "2026-12-02",
+    "now": "2026-12-02T12:00:00-05:00",
+    "expected": "due_soon"
+  }
+]

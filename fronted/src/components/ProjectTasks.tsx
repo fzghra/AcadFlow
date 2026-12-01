@@ -7,6 +7,7 @@ import { priorityNames, statusNames } from '../utils/taskDraft'
 import TaskDraftPanel from './TaskDraftPanel'
 import TaskDetails from './TaskDetails'
 import './ProjectTasks.css'
+import { isTaskOverdue } from '../utils/taskDeadline'
 
 type Props = {
   userId: number
@@ -27,6 +28,7 @@ function ProjectTasksEditor({ userId, projectId, projectTitle, members, onBack, 
   const prefix = useId()
   const [state, setState] = useState<State>({ status: 'loading' })
   const [reload, setReload] = useState(0)
+  const [deadlineNow, setDeadlineNow] = useState(() => new Date())
   const [filters, setFilters] = useState(noFilters)
   const [knownStatuses, setKnownStatuses] = useState<string[]>([...taskStatuses])
   const [view, setView] = useState<'list' | 'kanban'>('list')
@@ -42,6 +44,11 @@ function ProjectTasksEditor({ userId, projectId, projectTitle, members, onBack, 
   const visibleTasks = state.status === 'ready'
     ? state.tasks.filter((task) => !filters.priority || task.priority === filters.priority)
     : []
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setDeadlineNow(new Date()), 60000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     mounted.current = true
@@ -106,6 +113,7 @@ function ProjectTasksEditor({ userId, projectId, projectTitle, members, onBack, 
     return (
       <article className="task-record" key={task.id} aria-labelledby={`${prefix}-task-${task.id}`}>
         <h3 id={`${prefix}-task-${task.id}`}>{task.title}</h3>
+        {isTaskOverdue(task, deadlineNow) && <p><strong>Son tarihi geçti</strong></p>}
         <dl>
           <div><dt>Durum</dt><dd>{statusName(task.status)}</dd></div>
           <div><dt>Sorumlu</dt><dd>{task.assignee_name ?? assignee?.full_name ?? (task.assignee_id === null ? 'Atanmadı' : `Kullanıcı #${task.assignee_id}`)}</dd></div>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createInvitation, getProject, listProjectMembers } from '../services/projectService'
 import type { InvitationRole, ProjectDetail, ProjectMember } from '../types/project'
 import ProjectTasks from './ProjectTasks'
+import ProjectMeetings from './ProjectMeetings'
 
 type Props = {
   userId: number
@@ -36,7 +37,7 @@ function formatJoinedAt(value: string): string {
     : date.toLocaleDateString('tr-TR', { timeZone: 'Europe/Istanbul' })
 }
 
-function ProjectDetails({ userId, projectId, onBack, onBusyChange }: Props) {
+function ProjectDetailsScreen({ userId, projectId, onBack, onBusyChange }: Props) {
   const [state, setState] = useState<DetailState>({ status: 'loading' })
   const [reload, setReload] = useState(0)
   const [email, setEmail] = useState('')
@@ -45,6 +46,7 @@ function ProjectDetails({ userId, projectId, onBack, onBusyChange }: Props) {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [showTaskDraft, setShowTaskDraft] = useState(false)
+  const [showMeetings, setShowMeetings] = useState(false)
   const isMounted = useRef(false)
   const inProgress = useRef(false)
 
@@ -113,6 +115,11 @@ function ProjectDetails({ userId, projectId, onBack, onBusyChange }: Props) {
     }
   }
 
+  if (showMeetings && membership && state.status === 'ready') {
+    return <ProjectMeetings userId={userId} projectId={projectId} projectTitle={state.project.title}
+      members={state.members} onBack={() => setShowMeetings(false)} onBusyChange={onBusyChange} />
+  }
+
   if (showTaskDraft && membership && state.status === 'ready') {
     return (
       <ProjectTasks
@@ -146,9 +153,14 @@ function ProjectDetails({ userId, projectId, onBack, onBusyChange }: Props) {
             <p><strong>Bitiş:</strong> {formatDate(state.project.end_date)}</p>
             {membership && <p><strong>Projedeki rolün:</strong> {roleName(membership.role)}</p>}
             {membership && (
-              <button type="button" disabled={isInviting} onClick={() => setShowTaskDraft(true)}>
-                Görevleri Aç
-              </button>
+              <div className="projects-nav">
+                <button type="button" disabled={isInviting} onClick={() => setShowTaskDraft(true)}>
+                  Görevleri Aç
+                </button>
+                <button type="button" disabled={isInviting} onClick={() => setShowMeetings(true)}>
+                  Toplantıları Aç
+                </button>
+              </div>
             )}
           </article>
 
@@ -219,6 +231,10 @@ function ProjectDetails({ userId, projectId, onBack, onBusyChange }: Props) {
       </nav>
     </section>
   )
+}
+
+function ProjectDetails(props: Props) {
+  return <ProjectDetailsScreen key={`${props.userId}:${props.projectId}`} {...props} />
 }
 
 export default ProjectDetails

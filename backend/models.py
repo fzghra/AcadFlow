@@ -263,4 +263,6 @@ class Meeting(Base):
 
 	project = relationship("Project")
 	creator = relationship("User")
-	
+
+# Faz 6: toplantı katılımcıları ve karara bağlı görevler.
+from meeting_phase6_models import MeetingParticipant, MeetingDecision

@@ -227,9 +227,9 @@ class Submission(Base):
 	task = relationship("Task")
 	submitter = relationship("User")
 	reviews = relationship("Review", back_populates="submission", cascade="all, delete-orphan")
-__table_args__ = (
-        UniqueConstraint("task_id", "version", name="uq_submission_task_version"),
-    )
+	__table_args__ = (
+		UniqueConstraint("task_id", "version", name="uq_submission_task_version"),
+	)
 
 class Review(Base):
 	"""Proje yürütücüsünün teslim edilen çıktılara yaptığı değerlendirme ve kararları tutar."""

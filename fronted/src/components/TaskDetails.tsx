@@ -88,7 +88,7 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
   const availableDependencies = candidates.filter((candidate) => candidate.id !== taskId &&
     !task?.dependencies.some((dependency) => dependency.depends_on_task_id === candidate.id))
   const statusChoices = nextTaskStatuses(task?.status ?? '', membership?.role)
-    .filter((value) => !hasSubmissions || (value !== 'approved' && value !== 'revision_requested'))
+    .filter((value) => !hasSubmissions || (value !== 'approved' && (value !== 'revision_requested' || task?.status === 'approved')))
   const blockingDependencies = task?.dependencies.filter((dependency) => dependency.depends_on_task_status !== 'approved') ?? []
   const statusBlocked = requiresApprovedDependencies(statusValue) && blockingDependencies.length > 0
 
@@ -329,7 +329,8 @@ function TaskDetailsEditor({ userId, projectId, projectTitle, taskId, members, o
       <section className="task-detail-section" aria-labelledby={`${prefix}-status-heading`}>
         <h3 id={`${prefix}-status-heading`}>Görev Durumu</h3>
         <p>Mevcut durum: <strong>{statusName(task.status)}</strong></p>
-        {hasSubmissions && membership.role === 'owner' && <p>Onay ve revizyon kararını Teslimler ve İnceleme bölümünden kaydedebilirsin.</p>}
+        {hasSubmissions && membership.role === 'owner' && task.status === 'in_review' && <p>Onay ve revizyon kararını Teslimler ve İnceleme bölümünden kaydedebilirsin.</p>}
+        {hasSubmissions && membership.role === 'owner' && task.status === 'approved' && <p>Yeni bir teslim gerekiyorsa görevi Revizyon İstendi durumuna geçirerek yeniden açabilirsin. Önceki teslimlerin kararları korunur.</p>}
         {canEdit && (statusChoices.length ? <form className="task-dependency-form task-status-form" onSubmit={saveStatus} noValidate>
           <label htmlFor={`${prefix}-status`}>Yeni durum</label>
           <select id={`${prefix}-status`} ref={statusInput} name="task_status" value={statusValue} disabled={!canWrite}

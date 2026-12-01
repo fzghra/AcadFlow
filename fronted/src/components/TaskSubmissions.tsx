@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { getTaskDetail, TaskApiError } from '../services/taskService'
-import { createReview, createSubmission, listSubmissions, safeSubmissionUrl, SubmissionApiError, SubmissionResultUnknownError } from '../services/submissionService'
+import { checkSubmissionFile, createReview, createSubmission, downloadSubmission, listSubmissions, safeSubmissionUrl,
+  submissionDownloadUrl, SubmissionApiError, SubmissionResultUnknownError, uploadSubmission } from '../services/submissionService'
 import type { TaskDetail } from '../types/task'
 import type { Review, Submission } from '../types/submission'
 import { reviewDecisions } from '../types/submission'
@@ -27,6 +28,7 @@ export default function TaskSubmissions({ userId, projectId, task, role, externa
   const prefix = useId()
   const urlInput = useRef<HTMLInputElement>(null), notesInput = useRef<HTMLTextAreaElement>(null)
   const reviewInput = useRef<HTMLSelectElement>(null)
+  const fileInput = useRef<HTMLInputElement>(null), downloadController = useRef<AbortController | null>(null)
   const mounted = useRef(false), inFlight = useRef(false)
   const [items, setItems] = useState<Submission[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
@@ -36,19 +38,23 @@ export default function TaskSubmissions({ userId, projectId, task, role, externa
   const [unknown, setUnknown] = useState<Unknown | null>(null), [reconciled, setReconciled] = useState(false)
   const [url, setUrl] = useState(''), [notes, setNotes] = useState(''), [showSubmission, setShowSubmission] = useState(false)
   const [reviewDraft, setReviewDraft] = useState<ReviewDraft | null>(null)
+  const [method, setMethod] = useState<'text' | 'file'>('text'), [file, setFile] = useState<File | null>(null)
+  const [downloading, setDownloading] = useState(false), [downloadError, setDownloadError] = useState('')
   const latest = items[0]
   const selected = items.find((item) => item.id === selectedId) ?? latest
-  const busy = loading || saving || externalBusy
+  const busy = loading || saving || downloading || externalBusy
   const ready = !busy && !writeBlocked && !readError && synced && !unknown
   const owner = role === 'owner'
-  const canSubmit = owner || (role === 'researcher' && task.assignee_id === userId)
-  const allowedStatus = ['todo', 'in_progress', 'revision_requested'].includes(task.status)
+  const hasWriteRole = owner || role === 'researcher'
+  const canSubmit = hasWriteRole && (task.assignee_id === null || task.assignee_id === userId)
+  const allowedStatus = ['in_progress', 'revision_requested'].includes(task.status)
   const blockedBy = task.dependencies.filter((item) => item.depends_on_task_status !== 'approved')
   const submitReady = ready && canSubmit && allowedStatus && blockedBy.length === 0
+  const reviewReady = ready && owner && task.status === 'in_review' && selected?.id === latest?.id
 
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false }
+    return () => { mounted.current = false; downloadController.current?.abort() }
   }, [])
 
   async function readAll(signal?: AbortSignal) {
@@ -71,6 +77,7 @@ export default function TaskSubmissions({ userId, projectId, task, role, externa
     setItems(history)
     setSelectedId((current) => history.some((item) => item.id === current) ? current : history[0]?.id ?? null)
     setSynced(true); setReadError(''); onLoaded(detail, history.length > 0)
+    setReviewDraft((current) => current && detail.status === 'in_review' && history[0]?.id === current.submissionId ? current : null)
   }
   function showReadError(cause: unknown) {
     if ((cause instanceof SubmissionApiError || cause instanceof TaskApiError) && [401, 403, 404].includes(cause.status)) { setItems([]); setSelectedId(null) }
@@ -85,7 +92,7 @@ export default function TaskSubmissions({ userId, projectId, task, role, externa
     readAll(controller.signal).then((data) => { if (active) applyRead(data) })
       .catch((cause: unknown) => { if (active) showReadError(cause) })
       .finally(() => { if (active) { inFlight.current = false; setLoading(false); onBusyChange(false) } })
-    return () => { active = false; controller.abort(); inFlight.current = false; onBusyChange(false) }
+    return () => { active = false; controller.abort(); downloadController.current?.abort(); inFlight.current = false; onBusyChange(false) }
     // Yükleme görev, kullanıcı, rol veya açık yenileme isteğinde yapılır; sonuç nesnesi döngü başlatmaz.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, projectId, task.id, role, sourceReload, onBusyChange, onLoaded, onSyncFailure])
@@ -128,30 +135,37 @@ export default function TaskSubmissions({ userId, projectId, task, role, externa
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!submitReady) return
-    if (!url.trim() && !notes.trim()) { setFieldError('Teslim bağlantısını veya teslim metnini gir.'); notesInput.current?.focus(); return }
-    if (url.trim() && !safeSubmissionUrl(url.trim())) { setFieldError('http:// veya https:// ile başlayan geçerli bir bağlantı gir.'); urlInput.current?.focus(); return }
+    if (method === 'file') {
+      if (!file) { setFieldError('Yüklemek için PDF veya Word dosyası seç.'); fileInput.current?.focus(); return }
+      try { checkSubmissionFile(file) }
+      catch (cause) { setFieldError(cause instanceof Error ? cause.message : 'Dosya geçersiz.'); fileInput.current?.focus(); return }
+    } else {
+      if (!url.trim() && !notes.trim()) { setFieldError('Teslim bağlantısını veya teslim metnini gir.'); notesInput.current?.focus(); return }
+      if (url.trim() && !safeSubmissionUrl(url.trim())) { setFieldError('http:// veya https:// ile başlayan geçerli bir bağlantı gir.'); urlInput.current?.focus(); return }
+    }
     void write<Submission>({ kind: 'submission' }, async () => {
       const fresh = await readAll()
       if (!mounted.current) throw new Error('Görev ekranı değişti.')
       applyRead(fresh)
-      if ((!owner && fresh.detail.assignee_id !== userId) || !['todo', 'in_progress', 'revision_requested'].includes(fresh.detail.status) ||
+      if ((!hasWriteRole || (fresh.detail.assignee_id !== null && fresh.detail.assignee_id !== userId)) || !['in_progress', 'revision_requested'].includes(fresh.detail.status) ||
           fresh.detail.dependencies.some((item) => item.depends_on_task_status !== 'approved')) {
         throw new SubmissionApiError('Görevin sorumlusu, durumu veya bağlı görevleri değişti. Güncel bilgileri kontrol et.', 409)
       }
-      const saved = await createSubmission(userId, task.id, { content_url: url, notes })
+      const saved = method === 'file' && file ? await uploadSubmission(userId, task.id, file, notes)
+        : await createSubmission(userId, task.id, { content_url: url, notes })
       if (saved.version <= (fresh.history[0]?.version ?? 0) || fresh.history.some((item) => item.id === saved.id)) {
         throw new SubmissionResultUnknownError()
       }
       return saved
     }, (saved) => {
       setItems((current) => [saved, ...current.filter((item) => item.id !== saved.id)].sort((a, b) => b.version - a.version))
-      setSelectedId(saved.id); setUrl(''); setNotes(''); setShowSubmission(false)
+      setSelectedId(saved.id); setUrl(''); setNotes(''); setFile(null); setShowSubmission(false)
       setNotice(`Teslim v${saved.version} kaydedildi.`)
     })
   }
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!ready || !owner || !reviewDraft || !latest || reviewDraft.submissionId !== latest.id || selected?.id !== latest.id) return
+    if (!reviewReady || !reviewDraft || !latest || reviewDraft.submissionId !== latest.id) return
     const decision = reviewDecisions.find((item) => item === reviewDraft.decision)
     if (!decision) { setFieldError('Onay veya revizyon kararını seç.'); reviewInput.current?.focus(); return }
     const score = reviewDraft.score.trim() === '' ? null : Number(reviewDraft.score)
@@ -165,6 +179,7 @@ export default function TaskSubmissions({ userId, projectId, task, role, externa
       if (!mounted.current) throw new Error('Görev ekranı değişti.')
       applyRead(fresh)
       if (fresh.history[0]?.id !== id) throw new SubmissionApiError('Yeni bir teslim sürümü geldi. Güncel sürümü açıp incele.', 409)
+      if (fresh.detail.status !== 'in_review') throw new SubmissionApiError('Görev artık inceleme beklemiyor. Güncel durumu kontrol et.', 400)
       return createReview(userId, id, { decision, score, feedback: reviewDraft.feedback })
     }, (saved) => {
       setItems((current) => current.map((item) => item.id === id ? { ...item, reviews: [...item.reviews, saved] } : item))
@@ -175,8 +190,30 @@ export default function TaskSubmissions({ userId, projectId, task, role, externa
     if (busy || !reconciled || !synced || readError) return
     const kind = unknown?.kind
     setUnknown(null); setReconciled(false); setSaveError(''); setFieldError(''); setNotice('')
-    setUrl(''); setNotes(''); setReviewDraft(null)
+    setUrl(''); setNotes(''); setFile(null); setReviewDraft(null)
+    if (fileInput.current) fileInput.current.value = ''
     if (kind === 'submission') setShowSubmission(true)
+  }
+  async function download() {
+    if (!selected || !submissionDownloadUrl(selected) || busy || inFlight.current) return
+    inFlight.current = true; setDownloading(true); setDownloadError(''); onBusyChange(true)
+    const controller = new AbortController(); downloadController.current = controller
+    try {
+      const saved = await downloadSubmission(userId, selected, controller.signal)
+      if (!mounted.current || controller.signal.aborted) return
+      const href = URL.createObjectURL(saved.blob)
+      const anchor = document.createElement('a'); anchor.href = href; anchor.download = saved.fileName
+      document.body.append(anchor)
+      try { anchor.click() } finally { anchor.remove(); setTimeout(() => URL.revokeObjectURL(href), 1000) }
+    } catch (cause) {
+      if (!mounted.current || controller.signal.aborted) return
+      setDownloadError(cause instanceof Error ? cause.message : 'Dosya indirilemedi.')
+      if (cause instanceof SubmissionApiError && [401, 403].includes(cause.status)) showReadError(cause)
+    } finally {
+      if (downloadController.current === controller) downloadController.current = null
+      inFlight.current = false
+      if (mounted.current) { setDownloading(false); onBusyChange(false) }
+    }
   }
 
   return <section className="task-submissions task-detail-section" aria-labelledby={`${prefix}-heading`}>
@@ -188,6 +225,7 @@ export default function TaskSubmissions({ userId, projectId, task, role, externa
     {notice && <p className="submission-success" role="status">{notice}</p>}
     {readError && <p className="form-error" role="alert">{readError}</p>}
     {saveError && <p className="form-error" role="alert">{saveError}</p>}
+    {downloadError && <p className="form-error" role="alert">{downloadError}</p>}
     {unknown && <div className="submission-attention" role="status">
       <p>{reconciled ? 'Geçmiş yenilendi. Son gönderimin listede olup olmadığını kontrol et.' : 'Son gönderim belirsiz. Teslimleri Yenile ile kaydı kontrol et.'}</p>
       <button type="button" disabled={busy || !reconciled || !synced || Boolean(readError)} onClick={newDraft}>
@@ -198,13 +236,17 @@ export default function TaskSubmissions({ userId, projectId, task, role, externa
     {items.length > 0 && <>
       <nav className="submission-versions" aria-label="Teslim sürümleri">
         {items.map((item) => <button key={item.id} type="button" aria-pressed={selected?.id === item.id} disabled={busy}
-          onClick={() => { setSelectedId(item.id); setReviewDraft(null); setFieldError('') }}>
+          onClick={() => { setSelectedId(item.id); setReviewDraft(null); setFieldError(''); setDownloadError('') }}>
           v{item.version}{item.id === latest?.id ? ' · Güncel' : ''}<span>{decisionName(item.status)}</span>
         </button>)}
       </nav>
       {selected && <article className="submission-record" aria-label={`Teslim v${selected.version}`}>
         <header><h4>Teslim v{selected.version}</h4><span className={`submission-badge submission-${reviewDecisions.includes(selected.status as 'approved' | 'revision_requested') ? selected.status : 'submitted'}`}>{decisionName(selected.status)}</span></header>
         <p className="submission-meta">{selected.submitter_name.trim() || `Kullanıcı #${selected.submitted_by}`} · <time dateTime={selected.created_at}>{dateName(selected.created_at)}</time></p>
+        {selected.file_name && <div className="submission-content submission-file"><strong>Teslim dosyası</strong><p>{selected.file_name}</p>
+          {submissionDownloadUrl(selected) ? <button type="button" disabled={busy || !synced || Boolean(readError)} onClick={() => { void download() }}>
+            {downloading ? 'İndiriliyor…' : 'Dosyayı İndir'}</button> : <p>İndirme bilgisi alınamadı. Teslimleri Yenile ile tekrar kontrol et.</p>}
+        </div>}
         {selected.content_url && <div className="submission-content"><strong>Teslim bağlantısı</strong><p>
           {safeSubmissionUrl(selected.content_url) ? <a href={safeSubmissionUrl(selected.content_url)!} target="_blank" rel="noopener noreferrer">{selected.content_url}</a> : selected.content_url}
         </p></div>}
@@ -217,10 +259,11 @@ export default function TaskSubmissions({ userId, projectId, task, role, externa
           </li>)}
         </ol>}
         {owner && (selected.id !== latest?.id ? <p>Bu önceki bir sürüm. Yeni inceleme kararı için güncel sürümü aç.</p> :
-          !reviewDraft && <button type="button" disabled={!ready} onClick={() => {
+          task.status !== 'in_review' ? <p>İnceleme kararı yalnız görev İnceleme Bekliyor durumundayken kaydedilebilir.</p> :
+          !reviewDraft && <button type="button" disabled={!reviewReady} onClick={() => {
             setShowSubmission(false); setReviewDraft({ submissionId: selected.id, decision: '', score: '', feedback: '' }); setFieldError(''); setSaveError('')
           }}>{selected.reviews.length ? 'Yeni İnceleme Kararı' : 'İnceleme Yap'}</button>)}
-        {owner && reviewDraft?.submissionId === selected.id && selected.id === latest?.id && <form className="submission-form" onSubmit={review} noValidate>
+        {owner && task.status === 'in_review' && reviewDraft?.submissionId === selected.id && selected.id === latest?.id && <form className="submission-form" onSubmit={review} noValidate>
           <h4>v{selected.version} için inceleme</h4>
           <label htmlFor={`${prefix}-decision`}>İnceleme kararı</label>
           <select id={`${prefix}-decision`} name="review_decision" ref={reviewInput} value={reviewDraft.decision} disabled={!ready}
@@ -239,17 +282,28 @@ export default function TaskSubmissions({ userId, projectId, task, role, externa
         </form>}
       </article>}
     </>}
+    {hasWriteRole && !canSubmit && <p>Bu göreve yalnızca sorumlu olarak atanan üye teslim gönderebilir.</p>}
     {canSubmit && <div className="submission-new">
+      {task.status === 'todo' && <p>Teslim göndermek için önce görevi Devam Ediyor durumuna geçir.</p>}
       {task.status === 'in_review' && <p>Görev inceleme bekliyor. Yeni sürüm için inceleme sonucunu bekle.</p>}
-      {task.status === 'approved' && <p>Görev onaylandı. Yeni bir düzeltme gerekiyorsa proje sahibi revizyon kararı kaydedebilir.</p>}
+      {task.status === 'approved' && <p>Görev onaylandı. Yeni bir teslim için proje sahibinin görevi yeniden açması gerekir.</p>}
       {blockedBy.length > 0 && <p className="submission-attention">Önce onaylanması gereken görevler: {blockedBy.map((item) => item.depends_on_task_title).join(', ')}.</p>}
-      {!showSubmission ? <button type="button" disabled={!submitReady} onClick={() => { setReviewDraft(null); setShowSubmission(true); setFieldError(''); setSaveError('') }}>Yeni Teslim Hazırla</button>
+      {!showSubmission ? <button type="button" disabled={!submitReady} onClick={() => { setReviewDraft(null); setFile(null); setShowSubmission(true); setFieldError(''); setSaveError('') }}>Yeni Teslim Hazırla</button>
         : <form className="submission-form" onSubmit={submit} noValidate>
           <h4>Yeni teslim sürümü</h4>
-          <p>Belgenin paylaşım bağlantısını, teslim metnini veya ikisini birlikte ekle.</p>
+          <fieldset className="submission-method" disabled={!submitReady}><legend>Teslim biçimi</legend>
+            <label><input type="radio" name="submission_method" value="text" checked={method === 'text'} onChange={() => { setMethod('text'); setFile(null); setFieldError('') }} />Metin veya bağlantı</label>
+            <label><input type="radio" name="submission_method" value="file" checked={method === 'file'} onChange={() => { setMethod('file'); setFieldError('') }} />PDF veya Word dosyası</label>
+          </fieldset>
+          {method === 'text' ? <><p>Belgenin paylaşım bağlantısını, teslim metnini veya ikisini birlikte ekle.</p>
           <label htmlFor={`${prefix}-url`}>Teslim bağlantısı (isteğe bağlı)</label>
           <input id={`${prefix}-url`} name="submission_url" type="url" ref={urlInput} value={url} placeholder="https://" disabled={!submitReady}
-            onChange={(event) => { setUrl(event.target.value); setFieldError('') }} />
+            onChange={(event) => { setUrl(event.target.value); setFieldError('') }} /></> : <>
+            <label htmlFor={`${prefix}-file`}>Teslim dosyası</label>
+            <input id={`${prefix}-file`} name="submission_file" ref={fileInput} type="file" accept=".pdf,.doc,.docx" disabled={!submitReady}
+              onChange={(event) => { setFile(event.target.files?.[0] ?? null); setFieldError('') }} />
+            <p>PDF veya Word (.pdf, .doc, .docx) seç. {file && <span>Seçilen: {file.name} · {Math.max(1, Math.ceil(file.size / 1024))} KB</span>}</p>
+          </>}
           <label htmlFor={`${prefix}-notes`}>Teslim metni ve açıklama</label>
           <textarea id={`${prefix}-notes`} name="submission_notes" ref={notesInput} rows={5} value={notes} disabled={!submitReady}
             onChange={(event) => { setNotes(event.target.value); setFieldError('') }} />

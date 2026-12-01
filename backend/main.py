@@ -1,8 +1,12 @@
 from datetime import datetime, timedelta, timezone
 import hashlib
 import secrets
-from fastapi import FastAPI, Depends, Header, HTTPException, status
+import os
+import uuid
+from fastapi import FastAPI, Depends, File, Form, Header, HTTPException, UploadFile, status
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from database import engine, get_db
 from email_service import send_reset_code_email
@@ -930,6 +934,8 @@ def build_submission_response(submission: models.Submission) -> schemas.Submissi
 		version=submission.version,
 		content_url=submission.content_url,
 		notes=submission.notes,
+		file_name=submission.file_name,
+		download_url=f"/api/submissions/{submission.id}/download" if submission.file_path else None,
 		status=submission.status,
 		created_at=submission.created_at,
 		reviews=review_list,
@@ -951,11 +957,15 @@ def create_submission(
 	if not payload.content_url and not payload.notes:
 		raise HTTPException(status_code=400, detail="Teslim için bağlantı (content_url) veya açıklama (notes) girilmelidir.")
 
-	last_version = (
-		db.query(models.Submission)
-		.filter(models.Submission.task_id == task.id)
-		.count()
-	)
+	if task.assignee_id is not None and task.assignee_id != current_user.id:
+		raise HTTPException(status_code=403, detail="Bu goreve yalnizca atanan arastirmaci teslim yapabilir.")
+	if task.status not in {"in_progress", "revision_requested"}:
+		raise HTTPException(status_code=400, detail=f"'{task.status}' durumundaki goreve yeni teslim yapilamaz.")
+	inc_deps = db.query(models.TaskDependency).join(models.Task, models.TaskDependency.depends_on_task_id == models.Task.id).filter(models.TaskDependency.task_id == task.id, models.Task.status != "approved").all()
+	if inc_deps:
+		raise HTTPException(status_code=400, detail="Onkosul gorevler onaylanmadan teslim yapilamaz.")
+	latest_sub = db.query(models.Submission).filter(models.Submission.task_id == task.id).order_by(models.Submission.version.desc()).first()
+	last_version = latest_sub.version if latest_sub else 0
 
 	submission = models.Submission(
 		task_id=task.id,
@@ -965,14 +975,102 @@ def create_submission(
 		notes=payload.notes.strip() if payload.notes else None,
 		status="submitted",
 	)
-	db.add(submission)
-
-	if task.status in {"todo", "in_progress", "revision_requested"}:
+	try:
+		db.add(submission)
 		task.status = "in_review"
-
-	db.commit()
-	db.refresh(submission)
+		db.commit()
+		db.refresh(submission)
+	except IntegrityError:
+		db.rollback()
+		raise HTTPException(status_code=409, detail="Ayni anda baska bir teslim yapildi, tekrar deneyin.")
 	return build_submission_response(submission)
+
+
+
+ALLOWED_EXTENSIONS = {".pdf", ".doc", ".docx"}
+UPLOAD_DIR = os.path.join("backend", "uploads")
+
+
+@app.post("/api/tasks/{task_id}/submissions/upload", response_model=schemas.SubmissionResponse, status_code=status.HTTP_201_CREATED)
+def upload_submission_file(
+	task_id: int,
+	file: UploadFile = File(...),
+	notes: str | None = Form(None),
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Goreve PDF veya Word (.pdf, .doc, .docx) dosyasi yukleyerek yeni surum teslimi olusturur."""
+	task, membership = get_task_and_verify_member(task_id, current_user.id, db)
+	if membership.role == "viewer":
+		raise HTTPException(status_code=403, detail="Izleyici rolundeki uyeler teslim gonderemez.")
+	if task.assignee_id is not None and task.assignee_id != current_user.id:
+		raise HTTPException(status_code=403, detail="Bu goreve yalnizca atanan arastirmaci teslim yapabilir.")
+	if task.status not in {"in_progress", "revision_requested"}:
+		raise HTTPException(status_code=400, detail=f"'{task.status}' durumundaki goreve yeni teslim yapilamaz.")
+
+	inc_deps = db.query(models.TaskDependency).join(models.Task, models.TaskDependency.depends_on_task_id == models.Task.id).filter(models.TaskDependency.task_id == task.id, models.Task.status != "approved").all()
+	if inc_deps:
+		raise HTTPException(status_code=400, detail="Onkosul gorevler onaylanmadan teslim yapilamaz.")
+
+	ext = os.path.splitext(file.filename or "")[1].lower()
+	if ext not in ALLOWED_EXTENSIONS:
+		raise HTTPException(status_code=400, detail="Yalnizca PDF veya Word (.pdf, .doc, .docx) dosyalari yuklenebilir.")
+
+	os.makedirs(UPLOAD_DIR, exist_ok=True)
+	safe_name = f"task_{task.id}_{uuid.uuid4().hex}{ext}"
+	saved_path = os.path.join(UPLOAD_DIR, safe_name)
+
+	with open(saved_path, "wb") as out_file:
+		out_file.write(file.file.read())
+
+	latest_sub = db.query(models.Submission).filter(models.Submission.task_id == task.id).order_by(models.Submission.version.desc()).first()
+	next_version = (latest_sub.version + 1) if latest_sub else 1
+
+	submission = models.Submission(
+		task_id=task.id,
+		submitted_by=current_user.id,
+		version=next_version,
+		notes=notes.strip() if notes else None,
+		file_name=file.filename,
+		file_path=saved_path,
+		status="submitted",
+	)
+
+	try:
+		db.add(submission)
+		task.status = "in_review"
+		db.commit()
+		db.refresh(submission)
+	except IntegrityError:
+		db.rollback()
+		if os.path.exists(saved_path):
+			os.remove(saved_path)
+		raise HTTPException(status_code=409, detail="Ayni anda baska bir teslim yapildi, tekrar deneyin.")
+
+	return build_submission_response(submission)
+
+
+@app.get("/api/submissions/{submission_id}/download")
+def download_submission_file(
+	submission_id: int,
+	current_user: models.User = Depends(get_current_user),
+	db: Session = Depends(get_db),
+):
+	"""Teslime yuklenmis PDF veya Word dosyasini indirir."""
+	submission = db.query(models.Submission).filter(models.Submission.id == submission_id).first()
+	if not submission:
+		raise HTTPException(status_code=404, detail="Teslim kaydi bulunamadi.")
+
+	get_task_and_verify_member(submission.task_id, current_user.id, db)
+
+	if not submission.file_path or not os.path.exists(submission.file_path):
+		raise HTTPException(status_code=404, detail="Bu teslime ait indirilebilir bir dosya bulunamadi.")
+
+	return FileResponse(
+		path=submission.file_path,
+		filename=submission.file_name or os.path.basename(submission.file_path),
+		media_type="application/octet-stream",
+	)
 
 
 @app.get("/api/tasks/{task_id}/submissions", response_model=list[schemas.SubmissionResponse])
@@ -1008,6 +1106,11 @@ def create_review(
 	if membership.role != "owner":
 		raise HTTPException(status_code=403, detail="Yalnızca proje sahibi (owner) teslim incelemesi yapabilir.")
 
+	latest_sub = db.query(models.Submission).filter(models.Submission.task_id == submission.task_id).order_by(models.Submission.version.desc()).first()
+	if not latest_sub or submission.id != latest_sub.id:
+		raise HTTPException(status_code=400, detail="Eski surume karar verilemez, yalnizca en guncel surum incelenebilir.")
+	if task.status != "in_review":
+		raise HTTPException(status_code=400, detail="Gorev su anda inceleme (in_review) durumunda degil.")
 	review = models.Review(
 		submission_id=submission.id,
 		reviewer_id=current_user.id,

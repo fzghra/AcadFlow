@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import UniqueConstraint, UniqueConstraint, Boolean, Column, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, Text
 from sqlalchemy.orm import relationship
 
 from database import Base
@@ -216,6 +216,8 @@ class Submission(Base):
 	id = Column(Integer, primary_key=True, index=True)
 	task_id = Column(Integer, ForeignKey("tasks.id"), nullable=False, index=True)
 	submitted_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+	file_name = Column(String, nullable=True)
+	file_path = Column(String, nullable=True)
 	version = Column(Integer, default=1, nullable=False)
 	content_url = Column(String, nullable=True)
 	notes = Column(Text, nullable=True)
@@ -225,7 +227,9 @@ class Submission(Base):
 	task = relationship("Task")
 	submitter = relationship("User")
 	reviews = relationship("Review", back_populates="submission", cascade="all, delete-orphan")
-
+__table_args__ = (
+        UniqueConstraint("task_id", "version", name="uq_submission_task_version"),
+    )
 
 class Review(Base):
 	"""Proje yürütücüsünün teslim edilen çıktılara yaptığı değerlendirme ve kararları tutar."""

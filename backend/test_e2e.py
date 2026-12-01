@@ -112,26 +112,51 @@ def main():
         st, kb = req("GET", f"/api/projects/{pid}/kanban", user_id=7)
         assert st == 200 and "todo" in kb and "approved" in kb
 
-        # 6. Faz 5: Teslim (Submission) ve Puanli Inceleme (Review)
-        st, sub = req("POST", f"/api/tasks/{t1['id']}/submissions", {
-            "content_url": "https://acadflow.edu.tr/e2e-cikti.pdf",
-            "notes": "E2E test teslimi"
+        # 6. Faz 5: Surumlu Teslim, Durum/Yetki Kontrolleri, Eski Surum Korumasi ve Review
+        st, _ = req("POST", f"/api/tasks/{t1['id']}/submissions", {
+            "content_url": "https://acadflow.edu.tr/gecersiz.pdf"
         }, user_id=7)
-        assert st == 201, f"Teslim hatasi: {st} {sub}"
+        assert st == 400, f"Approved goreve teslim engellenmeliydi: {st}"
 
-        st, _ = req("POST", f"/api/submissions/{sub['id']}/reviews", {
+        assert req("PATCH", f"/api/tasks/{t2['id']}/status", {"status": "in_progress"}, user_id=7)[0] == 200
+
+        st, sub1 = req("POST", f"/api/tasks/{t2['id']}/submissions", {
+            "content_url": "https://acadflow.edu.tr/e2e-v1.pdf",
+            "notes": "Ilk surum teslimi"
+        }, user_id=7)
+        assert st == 201 and sub1["version"] == 1, f"v1 teslim hatasi: {st} {sub1}"
+
+        st, _ = req("POST", f"/api/submissions/{sub1['id']}/reviews", {
             "decision": "approved",
             "score": 92
         }, user_id=7)
         assert st == 403, f"Arastirmaci kendi teslimini onaylayamamali: {st}"
 
-        st, rev = req("POST", f"/api/submissions/{sub['id']}/reviews", {
+        st, _ = req("POST", f"/api/submissions/{sub1['id']}/reviews", {
+            "decision": "revision_requested",
+            "feedback": "Grafikler guncellenmeli."
+        }, user_id=6)
+        assert st == 201
+
+        st, sub2 = req("POST", f"/api/tasks/{t2['id']}/submissions", {
+            "content_url": "https://acadflow.edu.tr/e2e-v2.pdf",
+            "notes": "Revize surum teslimi"
+        }, user_id=7)
+        assert st == 201 and sub2["version"] == 2, f"v2 teslim hatasi: {st} {sub2}"
+
+        st, _ = req("POST", f"/api/submissions/{sub1['id']}/reviews", {
+            "decision": "approved",
+            "score": 100
+        }, user_id=6)
+        assert st == 400, f"Eski surume (v1) karar verilmesi engellenmeliydi: {st}"
+
+        st, rev = req("POST", f"/api/submissions/{sub2['id']}/reviews", {
             "decision": "approved",
             "score": 92,
             "feedback": "Tum kriterler eksiksiz karsilandi."
         }, user_id=6)
         assert st == 201 and rev["score"] == 92
-        print("[OK] 6. Surumlu teslim, yetki kontrolu ve puanli danisman onayi")
+        print("[OK] 6. Surumlu teslim (v1/v2), eski surum korumasi ve puanli danisman onayi")
 
         # 7. Faz 5: Toplanti planlama ve tutanak guncelleme
         st, mt = req("POST", f"/api/projects/{pid}/meetings", {

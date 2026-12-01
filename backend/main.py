@@ -3,6 +3,7 @@ import hashlib
 import secrets
 from fastapi import FastAPI, Depends, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from database import engine, get_db
 from email_service import send_reset_code_email
@@ -951,11 +952,15 @@ def create_submission(
 	if not payload.content_url and not payload.notes:
 		raise HTTPException(status_code=400, detail="Teslim için bağlantı (content_url) veya açıklama (notes) girilmelidir.")
 
-	last_version = (
-		db.query(models.Submission)
-		.filter(models.Submission.task_id == task.id)
-		.count()
-	)
+	if task.assignee_id is not None and task.assignee_id != current_user.id:
+		raise HTTPException(status_code=403, detail="Bu goreve yalnizca atanan arastirmaci teslim yapabilir.")
+	if task.status not in {"in_progress", "revision_requested"}:
+		raise HTTPException(status_code=400, detail=f"'{task.status}' durumundaki goreve yeni teslim yapilamaz.")
+	inc_deps = db.query(models.TaskDependency).join(models.Task, models.TaskDependency.depends_on_task_id == models.Task.id).filter(models.TaskDependency.task_id == task.id, models.Task.status != "approved").all()
+	if inc_deps:
+		raise HTTPException(status_code=400, detail="Onkosul gorevler onaylanmadan teslim yapilamaz.")
+	latest_sub = db.query(models.Submission).filter(models.Submission.task_id == task.id).order_by(models.Submission.version.desc()).first()
+	last_version = latest_sub.version if latest_sub else 0
 
 	submission = models.Submission(
 		task_id=task.id,
@@ -965,13 +970,14 @@ def create_submission(
 		notes=payload.notes.strip() if payload.notes else None,
 		status="submitted",
 	)
-	db.add(submission)
-
-	if task.status in {"todo", "in_progress", "revision_requested"}:
+	try:
+		db.add(submission)
 		task.status = "in_review"
-
-	db.commit()
-	db.refresh(submission)
+		db.commit()
+		db.refresh(submission)
+	except IntegrityError:
+		db.rollback()
+		raise HTTPException(status_code=409, detail="Ayni anda baska bir teslim yapildi, tekrar deneyin.")
 	return build_submission_response(submission)
 
 
@@ -1008,6 +1014,11 @@ def create_review(
 	if membership.role != "owner":
 		raise HTTPException(status_code=403, detail="Yalnızca proje sahibi (owner) teslim incelemesi yapabilir.")
 
+	latest_sub = db.query(models.Submission).filter(models.Submission.task_id == submission.task_id).order_by(models.Submission.version.desc()).first()
+	if not latest_sub or submission.id != latest_sub.id:
+		raise HTTPException(status_code=400, detail="Eski surume karar verilemez, yalnizca en guncel surum incelenebilir.")
+	if task.status != "in_review":
+		raise HTTPException(status_code=400, detail="Gorev su anda inceleme (in_review) durumunda degil.")
 	review = models.Review(
 		submission_id=submission.id,
 		reviewer_id=current_user.id,

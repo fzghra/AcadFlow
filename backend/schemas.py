@@ -270,6 +270,8 @@ class SubmissionResponse(BaseModel):
 	version: int
 	content_url: Optional[str] = None
 	notes: Optional[str] = None
+	file_name: Optional[str] = None
+	download_url: Optional[str] = None
 	status: str
 	created_at: datetime
 	reviews: list[ReviewResponse] = []

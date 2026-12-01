@@ -1,20 +1,24 @@
-# AcadFlow - Akademik Proje, Gorev ve Arastirma Ekibi Yonetim Sistemi
+ # AcadFlow - Akademik Proje, Görev ve Araştırma Ekibi Yönetim Sistemi
 
-AcadFlow; universite bunyesindeki arastirma projeleri, TUBITAK/BAP is paketleri, hiyerarsik gorev bagimliliklari, surum bazli cikti teslimleri, danisman degerlendirmeleri ve proje toplantilarini tek bir platformda yonetmek uzere gelistirilmis katmanli bir web uygulamasidir.
+AcadFlow; üniversite bünyesindeki araştırma projelerini, TÜBİTAK/BAP iş paketlerini, hiyerarşik görev bağımlılıklarını, sürüm bazlı dosya ve çıktı teslimlerini, danışman değerlendirmelerini ve proje toplantılarını tek bir platformda yönetmek için geliştirilmiş katmanlı bir web uygulamasıdır.
 
-## Teknoloji Yigini
+## Teknoloji Yığını
+
 - **Backend:** Python 3, FastAPI, Uvicorn, SQLAlchemy ORM, Pydantic
-- **Veritabani:** PostgreSQL 16 (localhost:5432)
-- **Frontend:** React (Vite)
+- **Veritabanı:** PostgreSQL 16 (`localhost:5432`)
+- **Frontend:** React, TypeScript, Vite
 
-## Mimari ve Veritabani Modulleri
-1. **Kullanici ve Hesap Yonetimi (users, password_reset_codes):** Danisman (supervisor) ve arastirmaci (researcher) rolleri, SHA-256 parola/kod guvenligi.
-2. **Proje ve Uyelik Yonetimi (projects, project_members, project_invitations):** N:M ekip uyeligi, proje daveti ve rol tabanli erisim kontrolu.
-3. **Gorev ve Bagimlilik Yonetimi (tasks, task_checklist_items, task_dependencies, task_comments):** Oz-referansli alt gorev hiyerarsisi, DFS tabanli dongusel bagimlilik engelleme ve Kanban durum yonetimi.
-4. **Teslim, Inceleme ve Toplantilar (submissions, reviews, meetings):** Surumlu cikti teslimi, puanli danisman onayi/revizyon talebi ve toplanti gundemi/tutanak takibi.
+## Mimari ve Veritabanı Modülleri
 
-## Kurulum ve Calistirma (Backend)
-1. PostgreSQL servisini (port 5432) baslatin (docker start acadflow_postgres veya yerel PostgreSQL).
-2. cd backend ve .env\Scripts\Activate.ps1 ile sanal ortami aktif edin.
-3. python seed_demo.py komutu ile ornek demo verilerini yukleyin.
-4. uvicorn main:app --reload --port 8000 ile API sunucusunu baslatin (http://localhost:8000/docs).
+1. **Kullanıcı ve Hesap Yönetimi** (`users`, `password_reset_codes`): Danışman (`supervisor`) ve araştırmacı (`researcher`) rolleri; parola ve doğrulama kodu güvenliği.
+2. **Proje ve Üyelik Yönetimi** (`projects`, `project_members`, `project_invitations`): Çoktan çoğa ekip üyeliği, proje davetleri ve proje bazlı rol tabanlı erişim kontrolü (RBAC).
+3. **Görev ve Bağımlılık Yönetimi** (`tasks`, `task_checklist_items`, `task_dependencies`, `task_comments`): Öz-referanslı alt görev hiyerarşisi, DFS tabanlı döngüsel bağımlılık engelleme (`400`) ve Kanban durum akışı (`todo` → `in_progress` → `in_review` → `approved`).
+4. **Teslim, İnceleme ve Toplantılar** (`submissions`, `reviews`, `meetings`): `backend/uploads` altında sürümlü dosya yükleme/indirme, eşzamanlı teslim çakışmalarını önleyen `(task_id, version)` veritabanı kısıtı (`409 Conflict`), yalnızca son sürümü ve `in_review` durumunda olan görevlerin incelenmesine yönelik kurallar ve toplantı gündemi/tutanak takibi.
+
+## Kurulum ve Çalıştırma (Backend)
+
+1. PostgreSQL servisini (`5432` portunda) başlatın:
+
+	```powershell
+	docker start acadflow_postgres
+	```

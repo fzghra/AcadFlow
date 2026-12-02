@@ -64,10 +64,11 @@ async function request(userId: number, path: string, { body, signal, method, det
       signal,
     })
   } catch (cause) {
-    if (cause instanceof Error && cause.name === 'AbortError') throw cause
     if (body) throw new TaskResultUnknownError(detail)
+    if (cause instanceof Error && cause.name === 'AbortError') throw cause
     throw new Error('Görev bilgileri yüklenemedi. Sunucu bağlantısını kontrol et.')
   }
+  if (body && (response.status >= 500 || response.status === 408)) throw new TaskResultUnknownError(detail)
   let data: unknown
   try { data = await response.json() }
   catch {

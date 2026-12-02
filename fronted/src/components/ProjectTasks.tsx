@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { createTask, listTasks } from '../services/taskService'
+import { createTask, listTasks, TaskResultUnknownError } from '../services/taskService'
 import type { ProjectMember } from '../types/project'
 import type { Task, TaskDraft } from '../types/task'
 import { taskPriorities, taskStatuses } from '../types/task'
@@ -34,6 +34,7 @@ function ProjectTasksEditor({ userId, projectId, projectTitle, members, onBack, 
   const [taskTrail, setTaskTrail] = useState<number[]>([])
   const [isSaving, setIsSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const [unconfirmedSave, setUnconfirmedSave] = useState(false)
   const [message, setMessage] = useState('')
   const inProgress = useRef(false)
   const mounted = useRef(false)
@@ -60,6 +61,7 @@ function ProjectTasksEditor({ userId, projectId, projectTitle, members, onBack, 
       .then((tasks) => {
         if (!active) return
         setState({ status: 'ready', tasks })
+        setUnconfirmedSave(false)
         setKnownStatuses((current) => [...new Set([...current, ...tasks.map((task) => task.status)])])
       })
       .catch((cause: unknown) => {
@@ -69,7 +71,7 @@ function ProjectTasksEditor({ userId, projectId, projectTitle, members, onBack, 
   }, [userId, projectId, membership, filters.status, filters.assignee, reload])
 
   async function save(draft: TaskDraft) {
-    if (inProgress.current || !canCreate) return
+    if (inProgress.current || !canCreate || unconfirmedSave) return
     setSaveError('')
     if (draft.project_id !== projectId || !members.some((member) => member.user_id === draft.assignee_id)) {
       setSaveError('Sorumlu bu projeye ait değil. Görev bilgilerini yeniden kontrol et.'); return
@@ -93,7 +95,13 @@ function ProjectTasksEditor({ userId, projectId, projectTitle, members, onBack, 
       setFilters(noFilters)
       setReload((value) => value + 1)
     } catch (cause) {
-      if (mounted.current) setSaveError(cause instanceof Error ? cause.message : 'Görev kaydedilemedi.')
+      if (mounted.current) {
+        setSaveError(cause instanceof Error ? cause.message : 'Görev kaydedilemedi.')
+        if (cause instanceof TaskResultUnknownError) {
+          setUnconfirmedSave(true)
+          setMessage('Son kaydın sonucunu görev listesinde kontrol et. Aynı görevi yeniden oluşturmadan önce mevcut görevleri incele.')
+        }
+      }
     } finally {
       inProgress.current = false
       if (mounted.current) { setIsSaving(false); onBusyChange(false) }
@@ -147,8 +155,9 @@ function ProjectTasksEditor({ userId, projectId, projectTitle, members, onBack, 
       {message && <p className="form-message" role="status">{message}</p>}
       {showForm && canCreate ? (
         <TaskDraftPanel userId={userId} projectId={projectId} projectTitle={projectTitle} members={members}
-          onSave={(draft) => { void save(draft) }} isSaving={isSaving} saveError={saveError}
-          onClearSaveError={() => setSaveError('')} backLabel="Görev Listesine Dön"
+          onSave={(draft) => { void save(draft) }} isSaving={isSaving} saveError={saveError} saveDisabled={unconfirmedSave}
+          onClearSaveError={() => { if (!unconfirmedSave) setSaveError('') }}
+          backLabel={unconfirmedSave ? 'Kaydı Kontrol Etmek İçin Görev Listesine Dön' : 'Görev Listesine Dön'}
           onBack={() => {
             if (!inProgress.current) { setShowForm(false); setSaveError(''); setReload((value) => value + 1) }
           }} />

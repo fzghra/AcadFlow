@@ -206,34 +206,11 @@ class TaskComment(Base):
 # ============================================================================
 
 class Submission(Base):
-<<<<<<< HEAD
-	"""Bir göreve ait akademik çıktı, dosya bağlantısı ve sürüm teslimlerini tutar."""
-	__tablename__ = "submissions"
-
-	id = Column(Integer, primary_key=True, index=True)
-	task_id = Column(Integer, ForeignKey("tasks.id"), nullable=False, index=True)
-	submitted_by = Column(Integer, ForeignKey("users.id"), nullable=False)
-	file_name = Column(String, nullable=True)
-	file_path = Column(String, nullable=True)
-	version = Column(Integer, default=1, nullable=False)
-	content_url = Column(String, nullable=True)
-	notes = Column(Text, nullable=True)
-	status = Column(String, default="submitted", nullable=False)
-	created_at = Column(DateTime, default=utc_now)
-
-	task = relationship("Task")
-	submitter = relationship("User")
-	reviews = relationship("Review", back_populates="submission", cascade="all, delete-orphan")
-	__table_args__ = (
-		UniqueConstraint("task_id", "version", name="uq_submission_task_version"),
-	)
-=======
     """Bir goreve ait akademik cikti, dosya baglantisi ve surum teslimlerini tutar."""
     __tablename__ = "submissions"
     __table_args__ = (
         UniqueConstraint("task_id", "version", name="uq_submission_task_version"),
     )
->>>>>>> 530233d (fix(models): add UniqueConstraint on submission task_id and version)
 
     id = Column(Integer, primary_key=True, index=True)
     task_id = Column(Integer, ForeignKey("tasks.id"), nullable=False, index=True)
@@ -281,8 +258,9 @@ class Meeting(Base):
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
-	project = relationship("Project")
-	creator = relationship("User")
+    project = relationship("Project")
+    creator = relationship("User")
 
-# Faz 6: toplantı katılımcıları ve karara bağlı görevler.
-from meeting_phase6_models import MeetingParticipant, MeetingDecision
+
+# Faz 6: toplanti katilimcilari modeli
+from meeting_phase6_models import *  # noqa: E402, F401, F403

@@ -79,7 +79,7 @@
 }
 
 /* Fare düğmenin üzerine geldiğinde */
-.auth-card button:hover {            /*fare üzerindeyken uygulanır
+.auth-card button:hover {            /* fare üzerindeyken uygulanır */
   background-color: #1e40af;
 }
 

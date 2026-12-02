@@ -10,9 +10,48 @@ type MessageResponse = {
   delivery?: string
 }
 
+export type RegistrationInput = { full_name: string; email: string; password: string }
+
+export class RegistrationOutcomeUnknownError extends Error {
+  constructor() {
+    super('Kayıt sonucu doğrulanamadı. Aynı bilgileri tekrar göndermeden önce giriş yapmayı dene.')
+    this.name = 'RegistrationOutcomeUnknownError'
+  }
+}
+
 const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
 ).replace(/\/+$/, '')
+
+// Account creation uses the existing public endpoint and the server's default role.
+// A lost response may hide a committed account; the UI must not automatically retry.
+export async function registerAccount(input: RegistrationInput, signal?: AbortSignal): Promise<User> {
+  const fullName = input.full_name.trim(), email = input.email.trim().toLowerCase()
+  if (!fullName || !email || !input.password.trim()) throw new Error('Ad soyad, e-posta ve parolanı gir.')
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}/api/accounts/register`, {
+      method: 'POST', redirect: 'error',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ full_name: fullName, email, password: input.password }), signal,
+    })
+  } catch { throw new RegistrationOutcomeUnknownError() }
+  let data: unknown
+  try { data = await response.json() } catch {
+    if (response.ok || response.status >= 500) throw new RegistrationOutcomeUnknownError()
+    throw new Error('Kayıt tamamlanamadı. Bilgilerini kontrol et.')
+  }
+  if (!response.ok) {
+    if (response.status >= 500) throw new RegistrationOutcomeUnknownError()
+    const detail = typeof data === 'object' && data !== null && 'detail' in data ? data.detail : undefined
+    throw new Error(typeof detail === 'string' ? detail : 'Kayıt tamamlanamadı. Bilgilerini kontrol et.')
+  }
+  if (typeof data !== 'object' || data === null || !('id' in data) || typeof data.id !== 'number'
+    || !Number.isSafeInteger(data.id) || data.id < 1 || !('full_name' in data) || data.full_name !== fullName
+    || !('email' in data) || data.email !== email || !('created_at' in data) || typeof data.created_at !== 'string'
+    || !Number.isFinite(Date.parse(data.created_at))) throw new RegistrationOutcomeUnknownError()
+  return data as User
+}
 
 // API'ye JSON gönderir ve hata mesajlarını işler.
 async function apiRequest<T>(

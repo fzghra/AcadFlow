@@ -2,6 +2,7 @@ import { useState } from 'react'
 import './App.css'
 import { login, updateProfile, type User } from './services/authService'
 import ForgotPassword from './components/ForgotPassword'
+import RegisterAccount from './components/RegisterAccount'
 import Projects from './components/Projects'
 
 function formatMembershipDate(value: string): string {
@@ -20,11 +21,15 @@ function App() {
   // O anda giriş yapmış olan kullanıcıyı tutar.
   const [currentUser, setCurrentUser] = useState<User | null>(null)
   const [showPasswordReset, setShowPasswordReset] = useState(false)
+  const [showRegistration, setShowRegistration] = useState(false)
+  const [loginEmail, setLoginEmail] = useState('')
   const [currentPage, setCurrentPage] = useState<'projects' | 'profile'>('projects')
 
   // Hesaptan çıkarken ekran ve mesaj bilgilerini de temizler.
   function logout() {
     setCurrentUser(null)
+    setShowRegistration(false)
+    setLoginEmail('')
     setCurrentPage('projects')
     setShowPasswordReset(false)
     setMessage('')
@@ -146,6 +151,15 @@ function App() {
     )
   }
 
+  if (showRegistration) {
+    return <RegisterAccount onBack={email => {
+      setLoginEmail(email); setShowRegistration(false); setError(''); setMessage('')
+    }} onRegistered={email => {
+      setLoginEmail(email); setShowRegistration(false); setError('')
+      setMessage('Hesabın oluşturuldu. E-posta ve parolanla giriş yapabilirsin.')
+    }} />
+  }
+
   if (showPasswordReset) {
     return (
       <ForgotPassword
@@ -199,6 +213,7 @@ function App() {
             name="email"
             type="email"
             autoComplete="username"
+            defaultValue={loginEmail}
             placeholder="E-posta adresin"
             required
           />
@@ -216,6 +231,10 @@ function App() {
           <button type="submit" disabled={isSubmitting}>
             {isSubmitting ? 'Giriş yapılıyor…' : 'Giriş Yap'}
           </button>
+
+          <button type="button" disabled={isSubmitting} onClick={() => {
+            setMessage(''); setError(''); setShowRegistration(true)
+          }}>Hesap Oluştur</button>
 
           <button
             type="button"

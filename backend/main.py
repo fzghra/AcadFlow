@@ -1262,3 +1262,7 @@ def update_meeting(
 		notes=meeting.notes,
 		created_at=meeting.created_at,
 	)
+
+# Faz 6: toplantı katılımcıları ve karara bağlı görevler.
+from meeting_phase6 import register_meeting_routes
+register_meeting_routes(app, get_current_user, get_db)

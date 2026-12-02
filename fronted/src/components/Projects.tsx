@@ -3,6 +3,7 @@ import { createProject, listProjects } from '../services/projectService'
 import type { Project, ProjectInput } from '../types/project'
 import ProjectForm from './ProjectForm'
 import ProjectDetails from './ProjectDetails'
+import ProjectReports from './ProjectReports'
 import InvitationsPanel from './InvitationsPanel'
 import './Projects.css'
 
@@ -20,6 +21,7 @@ type ProjectListState =
 
 type View =
   | { kind: 'projects' }
+  | { kind: 'reports' }
   | { kind: 'details'; projectId: number }
   | { kind: 'invitations' }
 
@@ -104,17 +106,19 @@ function Projects({ userId, fullName, onOpenProfile, onLogout }: ProjectsProps) 
   }
 
   return (
-    <main className="auth-page">
+    <main className={`auth-page${view.kind === 'reports' ? ' reports-page' : ''}`}>
       <section className="auth-card" aria-labelledby="projects-title">
         <p className="brand">AcadFlow</p>
         <h1 id="projects-title">
-          {view.kind === 'details' ? 'Proje Ayrıntıları' : view.kind === 'invitations' ? 'Davetlerim' : 'Projelerim'}
+          {view.kind === 'details' ? 'Proje Ayrıntıları' : view.kind === 'invitations' ? 'Davetlerim' : view.kind === 'reports' ? 'Panel ve Raporlar' : 'Projelerim'}
         </h1>
         <p>Hoş geldin, {fullName}.</p>
 
         {message && <p className="form-message" role="status">{message}</p>}
 
-        {view.kind === 'details' ? (
+        {view.kind === 'reports' ? (
+          <ProjectReports userId={userId} onBack={returnToProjects} onOpenProject={openProject} onBusyChange={setIsChildBusy} />
+        ) : view.kind === 'details' ? (
           <ProjectDetails
             key={`${userId}:${view.projectId}`}
             userId={userId}
@@ -212,6 +216,9 @@ function Projects({ userId, fullName, onOpenProfile, onLogout }: ProjectsProps) 
             )}
 
             <nav className="projects-nav" aria-label="Proje işlemleri">
+              <button type="button" onClick={() => { setMessage(''); setSaveError(''); setView({ kind: 'reports' }) }}>
+                Panel ve Raporlar
+              </button>
               <button
                 type="button"
                 onClick={() => { setMessage(''); setSaveError(''); setShowForm(true) }}

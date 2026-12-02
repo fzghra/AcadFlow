@@ -1266,3 +1266,7 @@ def update_meeting(
 # Faz 6: toplantı katılımcıları ve karara bağlı görevler.
 from meeting_phase6 import register_meeting_routes
 register_meeting_routes(app, get_current_user, get_db)
+
+# Faz 8: üyeliğe göre kapsamlanan, salt okunur panel ve raporlar.
+from reports_phase8 import register_report_routes
+register_report_routes(app, get_current_user, get_db)
